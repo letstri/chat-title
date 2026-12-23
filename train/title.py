@@ -280,6 +280,10 @@ PARITY = [
     ('[Image #1] що це?', ['Settings\nAccount\nBilling\nPayment failed\nYour card was declined. Update your payment method to keep your plan.\nUpdate card\nCancel']),
     ('[Image #1] поправ відступи на цій сторінці', ['Profile\nEdit profile\nName\nEmail\nSave changes']),
     ('', ['$ npm run build\n> vite build\nerror during build:\nRollupError: Could not resolve "./utils/date" from "src/pages/Report.tsx"']),
+    'iPhone layout is off after the update',
+    'package.json is broken after npm install',
+    '\ufefffix the\u200b build\u202e now',
+    'µs timings are too slow in the profiler',
     ('[Image #1] [Image #2]', ['ログイン\nメールアドレス\nパスワード\nログインできません。もう一度お試しください。', 'Console\n401 Unauthorized POST /api/session']),
 ]
 

@@ -120,8 +120,10 @@ fn within(rs: &[(u32, u32)], c: u32) -> bool {
     i > 0 && c <= rs[i - 1].1
 }
 
+/// Whitespace, and the control and format characters (zero-width spaces, bidi controls, a
+/// byte-order mark) that must not end up in a title.
 fn blank(c: u32) -> bool {
-    matches!(c, 9 | 10 | 13 | 32 | 0x85 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000)
+    matches!(c, 0..=32 | 0x7F | 0x85 | 0xA0 | 0x1680 | 0x2000..=0x200F | 0x2028..=0x202E | 0x202F | 0x205F | 0x2060..=0x2064 | 0x2066..=0x2069 | 0x3000 | 0xFEFF)
 }
 
 impl Model {
@@ -338,7 +340,20 @@ pub fn title_with_images(message: &str, images: &[&str]) -> String {
         if k > 0 && !w.glued { out.push(' '); }
         out.push_str(&w.core);
     }
+    if !raised_first(m, &ws[best.0].core) { return out; }
     let first = out.chars().next().unwrap();
-    let up = m.upper.get(&(first as u32)).and_then(|&c| char::from_u32(c)).unwrap_or(first);
+    let up = char::from_u32(m.upper[&(first as u32)]).unwrap();
     format!("{up}{}", &out[first.len_utf8()..])
+}
+
+/// Whether a title starting with `word` gets its first letter raised: only when it has an
+/// uppercase that folds back to it, and the word reads as a word, not a name or a path: no
+/// uppercase letter after the first and none of `/ . _ @ : #` (iPhone, package.json, https://...).
+fn raised_first(m: &Model, word: &str) -> bool {
+    let c = word.chars().next().unwrap() as u32;
+    match m.upper.get(&c) {
+        Some(up) if m.lower.get(up) == Some(&c) => {}
+        _ => return false,
+    }
+    !word.chars().skip(1).any(|x| m.lower.contains_key(&(x as u32))) && !word.chars().any(|x| "/._@:#".contains(x))
 }

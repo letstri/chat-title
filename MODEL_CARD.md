@@ -43,5 +43,9 @@ Per language, with 16–21 test messages each (so ±0.1 is noise):
 - It reads the text in images, not their pixels: a screenshot with no text, or a photo, adds nothing. How well it does depends on the OCR the host uses.
 - Japanese kana are split into single characters, so a Japanese title can start or end in the middle of a word ("グイン画面でボタンが反応").
 - Thai, Lao, Khmer and Burmese are written without spaces between words, but their characters combine, so they are not split into characters. The model picks whole space-separated phrases there.
+- Punctuation is set aside, so a message made of a path or a symbol keeps little of it (`./` becomes `/`, `!ls` becomes `Ls`), and marks between kept words are dropped ("TODO: fix the flaky test" gives "TODO fix the flaky test").
+- A long pasted block (a traceback, a log) can win over the typed line before it.
+- In images, OCR lines are just consecutive words to the model, so a title can run across two lines or start mid-phrase ("Failed Your card was declined").
+- The first letter is raised only when the first word reads as a word: `iPhone`, `gRPC`, `package.json` and URLs stay as written, but `npm` still becomes `Npm`.
 - Text is not normalized: a decomposed `é` hashes differently from a composed one.
 - Outside English and Ukrainian it has only seen synthetic messages. Its idea of a good title comes from one developer's habits.

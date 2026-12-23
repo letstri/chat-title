@@ -45,10 +45,17 @@ def _dot(w, x):
     return sum(a * b for a, b in zip(w, x))
 
 
+def _images(images):
+    """`images` as a list of texts: None is none, and a lone string is one image."""
+    if images is None: return []
+    if isinstance(images, str): return [images]
+    return list(images)
+
+
 def words(text, images=()):
     """The words the model reads: (core, lead, trail, starts a line, glued to the one before,
     source), where source is 0 for the message and k for its k-th image."""
-    return _words(text, list(images), _load()[5])
+    return _words(text, _images(images), _load()[5])
 
 
 def scores(text, images=()):

@@ -447,6 +447,59 @@
   ]
  },
  {
+  "text": "iPhone layout is off after the update",
+  "images": [],
+  "title": "iPhone layout is off after",
+  "scores": [
+   2.8333,
+   4.6752,
+   2.4623,
+   5.5928,
+   2.1126,
+   -0.6251,
+   1.8913
+  ]
+ },
+ {
+  "text": "package.json is broken after npm install",
+  "images": [],
+  "title": "package.json is broken after npm install",
+  "scores": [
+   2.1065,
+   0.2071,
+   3.9948,
+   2.0792,
+   4.3335,
+   2.5973
+  ]
+ },
+ {
+  "text": "﻿fix the​ build‮ now",
+  "images": [],
+  "title": "Fix the build now",
+  "scores": [
+   3.7523,
+   2.0634,
+   6.7611,
+   4.4657
+  ]
+ },
+ {
+  "text": "µs timings are too slow in the profiler",
+  "images": [],
+  "title": "Timings are too slow",
+  "scores": [
+   -1.4749,
+   2.5287,
+   1.0275,
+   2.3552,
+   3.9037,
+   -0.2164,
+   -1.5379,
+   2.8755
+  ]
+ },
+ {
   "text": "[Image #1] [Image #2]",
   "images": [
    "ログイン\nメールアドレス\nパスワード\nログインできません。もう一度お試しください。",

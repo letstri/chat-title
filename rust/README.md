@@ -4,7 +4,7 @@ A tiny model that names a chat from its first message, in any language, and from
 
 ```toml
 [dependencies]
-chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.4.0" }
+chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.4.1" }
 ```
 
 ```rust

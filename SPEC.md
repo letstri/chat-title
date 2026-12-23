@@ -41,7 +41,7 @@ A title is made from the message's text and, optionally, the text of its images:
 
 Characters are Unicode code points. The words are the message's own (source 0), then those of each image's text in turn (source `k` for the `k`-th image). Each text is cut on its own as below. The message gives at most `MAX_TOKENS` words, and the images give at most `MAX_IMAGE_TOKENS` between them, in order.
 
-**Blanks** are U+0009, U+000A, U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
+**Blanks** are U+0000–U+0020, U+007F, U+0085, U+00A0, U+1680, U+2000–U+200F, U+2028–U+202F, U+205F, U+2060–U+2064, U+2066–U+2069, U+3000 and U+FEFF: whitespace, and the control and format characters (zero-width spaces, bidi controls, a byte-order mark) that must not end up in a title.
 
 **Stripped** characters are the ASCII characters ``. , : ; ! ? ( ) [ ] { } " ' * ` < >`` and every character in **punct**.
 
@@ -98,6 +98,7 @@ A word whose core starts with a **solo** character costs 1; any other word costs
 
 1. Over every run of consecutive words from one source costing at most `MAX_COST` in total, take the one whose scores add up highest. A title never mixes the message with an image, or two images.
 2. Scan by start, then by end, both ascending. Replace the best only when a sum is strictly greater. Start with the run made of the first word alone.
-3. The title is the run's cores, joined by a space before each word that is not `glued`. Its first character is mapped by `upper`.
+3. The title is the run's cores, joined by a space before each word that is not `glued`.
+4. Its first character is mapped by `upper` only when the first word reads as a word, not a name or a path. That means: the character is in **upper**, `lower(upper(c)) = c`, no later character of the word is in **lower** (so `iPhone` and `gRPC` stay), and the word has none of `/ . _ @ : #` (so `package.json` and URLs stay).
 
 With no words at all, the title is `""`.

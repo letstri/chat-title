@@ -2,7 +2,10 @@
 import weights from "./weights.js";
 
 const STRIP = new Set(Array.from('.,:;!?()[]{}"\'«»“”‘’*`<>', (c) => c.codePointAt(0)));
-const BLANKS = new Set([9, 10, 13, 32, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a]);
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+// Whitespace, and the control and format characters (zero-width spaces, bidi controls, a
+// byte-order mark) that must not end up in a title.
+const BLANKS = new Set([...range(0, 32), 32, 0x7f, 0x85, 0xa0, 0x1680, ...range(0x2000, 0x200f), 0x2028, 0x2029, ...range(0x202a, 0x202f), 0x205f, ...range(0x2060, 0x2064), ...range(0x2066, 0x2069), 0x3000, 0xfeff]);
 const MARKS = new Map(Object.entries({ ",": 1, "，": 1, "、": 1, "،": 1, ".": 2, "。": 2, "।": 2, "۔": 2, "｡": 2, ":": 3, "：": 3, ";": 4, "；": 4, "؛": 4, "?": 5, "？": 5, "؟": 5, "!": 6, "！": 6, ")": 7, "）": 7 }).map(([k, v]) => [k.codePointAt(0), v]));
 const OFF = { pre: 4096, suf: 5120, shape: 6144, len: 6208, pos: 6215, lead: 6225, trail: 6234, line: 6243, sent: 6245, glue: 6249, source: 6251, says: 6253 };
 
@@ -56,7 +59,12 @@ function within(rs, c) {
 }
 
 const stripped = (m, c) => STRIP.has(c) || (c > 127 && within(m.punct, c));
-const fromCps = (cs, a, b) => String.fromCodePoint(...cs.slice(a, b));
+/** The text of code points `cs[a..b]`, built in pieces so a huge word cannot overflow the stack. */
+function fromCps(cs, a, b) {
+  let out = "";
+  for (let k = a; k < b; k += 4096) out += String.fromCodePoint(...cs.slice(k, Math.min(b, k + 4096)));
+  return out;
+}
 
 /**
  * The words the model reads: the message's first ones (source 0), then those of each image's text
@@ -64,6 +72,8 @@ const fromCps = (cs, a, b) => String.fromCodePoint(...cs.slice(a, b));
  */
 export function words(text, images = []) {
   const m = load();
+  if (images == null) images = [];
+  else if (typeof images === "string") images = [images];
   const out = tokens(m, text, m.maxTokens).map((w) => ({ ...w, source: 0 }));
   let room = m.maxImageTokens;
   images.forEach((image, k) => {
@@ -226,6 +236,7 @@ export function scores(text, images = []) {
  */
 export function title(text, images = []) {
   const m = load();
+  if (images == null) images = [];
   const ws = words(text, images);
   if (!ws.length) return "";
   const s = run(m, ws);
@@ -241,8 +252,21 @@ export function title(text, images = []) {
     }
   }
   const t = ws.slice(best[0], best[1]).map((w, k) => (k === 0 || w.glued ? w.core : " " + w.core)).join("");
+  if (!raisedFirst(m, ws[best[0]].core)) return t;
   const first = t.codePointAt(0);
-  return String.fromCodePoint(m.upper.get(first) ?? first) + t.slice(first > 0xffff ? 2 : 1);
+  return String.fromCodePoint(m.upper.get(first)) + t.slice(first > 0xffff ? 2 : 1);
+}
+
+/**
+ * Whether a title starting with `word` gets its first letter raised: only when it has an uppercase
+ * that folds back to it, and the word reads as a word, not a name or a path: no uppercase letter
+ * after the first and none of `/ . _ @ : #` (iPhone, package.json, https://...).
+ */
+function raisedFirst(m, word) {
+  const cps = Array.from(word, (c) => c.codePointAt(0));
+  const up = m.upper.get(cps[0]);
+  if (up === undefined || m.lower.get(up) !== cps[0]) return false;
+  return !cps.slice(1).some((c) => m.lower.has(c)) && !Array.from(word).some((c) => "/._@:#".includes(c));
 }
 
 export default title;

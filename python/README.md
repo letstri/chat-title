@@ -3,7 +3,7 @@
 A tiny model that names a chat from its first message, in any language, and from the text in its screenshots. Pure Python, no dependencies, about 27 ms a title.
 
 ```sh
-pip install git+https://github.com/letstri/chat-title@v0.4.0#subdirectory=python
+pip install git+https://github.com/letstri/chat-title@v0.4.1#subdirectory=python
 ```
 
 ```python

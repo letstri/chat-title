@@ -59,7 +59,7 @@ title("[Image #1]", [screenshot]);
 Python 3.9+, pure Python, no dependencies.
 
 ```sh
-pip install "git+https://github.com/letstri/chat-title@v0.4.0#subdirectory=python"
+pip install "git+https://github.com/letstri/chat-title@v0.4.1#subdirectory=python"
 ```
 
 ```python
@@ -79,7 +79,7 @@ No dependencies; the model is compiled into the crate.
 
 ```toml
 [dependencies]
-chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.4.0" }
+chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.4.1" }
 ```
 
 ```rust
@@ -95,7 +95,7 @@ fn main() {
 ### Blood
 
 ```sh
-blood pkg add github:letstri/chat-title@v0.4.0 --name chat_title
+blood pkg add github:letstri/chat-title@v0.4.1 --name chat_title
 ```
 
 ```blood

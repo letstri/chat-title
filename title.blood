@@ -98,8 +98,10 @@ priv fn stripped(c: u32) -> bool {
     c == 0xAB || c == 0xBB || c == 0x201C || c == 0x201D || c == 0x2018 || c == 0x2019 || within(2, c)
 }
 
+/// Whitespace, and the control and format characters (zero-width spaces, bidi controls, a
+/// byte-order mark) that must not end up in a title.
 priv fn blank(c: u32) -> bool {
-    c == 9 || c == 10 || c == 13 || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+    c <= 32 || c == 0x7F || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200F) || (c >= 0x2028 && c <= 0x202F) || c == 0x205F || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x2069) || c == 0x3000 || c == 0xFEFF
 }
 
 /// The words the model reads: the message's first MAX_TOKENS (source 0), then those of the text
@@ -421,9 +423,27 @@ pub fn with_images(text: str, images: Vec<str>) -> str {
         if k > a && !ws[k].glued { s.push(" ") }
         s.push(ws[k].core)
     }
+    if !raised_first(ws[a].core) { return s }
     let first = std.text.decode_char(s, 0)
     let out = ""
     std.text.push_char(mut out, std.text.Char(raise_char(first.c.to_u64().to_u32())))
     out.push(s[first.len..s.len()])
     out
+}
+
+/// Whether a title starting with `word` gets its first letter raised: only when it has an
+/// uppercase that folds back to it, and the word reads as a word, not a name or a path: no
+/// uppercase letter after the first and none of `/ . _ @ : #` (iPhone, package.json, https://...).
+priv fn raised_first(word: str) -> bool {
+    let c = first_char(word)
+    let up = lookup(1, c) ?? return false
+    if fold_char(up) != c { return false }
+    let k: u64 = 0
+    for x in word.chars() {
+        let v = x.to_u64().to_u32()
+        if k > 0 && has_lower(v) { return false }
+        if v == 47 || v == 46 || v == 95 || v == 64 || v == 58 || v == 35 { return false }
+        k += 1
+    }
+    true
 }

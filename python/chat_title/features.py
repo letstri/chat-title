@@ -15,6 +15,9 @@ MAX_COST = 12
 
 STRIP = set(ord(c) for c in '.,:;!?()[]{}"\'«»“”‘’*`<>')
 BLANKS = {9, 10, 13, 32, 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000} | set(range(0x2000, 0x200B))
+# Control and format characters (zero-width spaces, bidi controls, a byte-order mark) cut words
+# too, so none of them can end up in a title.
+BLANKS |= set(range(0, 32)) | {0x7F, 0xFEFF} | set(range(0x200B, 0x2010)) | set(range(0x202A, 0x202F)) | set(range(0x2060, 0x2065)) | set(range(0x2066, 0x206A))
 # Marks that end a clause, by class: 1 `,` 2 `.` 3 `:` 4 `;` 5 `?` 6 `!` 7 `)`, in any script.
 MARKS = {',': 1, '，': 1, '、': 1, '،': 1, '.': 2, '。': 2, '।': 2, '۔': 2, '｡': 2, ':': 3, '：': 3,
          ';': 4, '；': 4, '؛': 4, '?': 5, '？': 5, '؟': 5, '!': 6, '！': 6, ')': 7, '）': 7}
@@ -238,6 +241,17 @@ def best_run(scores, words, t):
 
 
 def render(words, a, b, t):
-    """The words joined as the message wrote them (a space unless glued), the first letter raised."""
+    """The words joined as the message wrote them (a space unless glued), the first letter raised
+    unless that would change what the first word means (raised_first)."""
     s = ''.join((w[0] if k == a or w[4] else ' ' + w[0]) for k, w in enumerate(words[a:b], a))
-    return chr(t.upper.get(ord(s[0]), ord(s[0]))) + s[1:] if s else ''
+    if not s or not raised_first(words[a][0], t): return s
+    return chr(t.upper[ord(s[0])]) + s[1:]
+
+
+def raised_first(word, t):
+    """Whether a title starting with `word` gets its first letter raised: only when it has an
+    uppercase that folds back to it, and the word reads as a word, not a name or a path: no
+    uppercase letter after the first and none of `/ . _ @ : #` (iPhone, package.json, https://...)."""
+    c = ord(word[0])
+    if c not in t.upper or t.lower.get(t.upper[c]) != c: return False
+    return not any(ord(x) in t.lower for x in word[1:]) and not any(x in '/._@:#' for x in word)
