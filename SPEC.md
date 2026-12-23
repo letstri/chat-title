@@ -1,23 +1,30 @@
 # Model format and inference
 
-This is everything a runtime needs to give the same titles as the shipped ones. The reference is `python/chat_title/` (its `features.py` is also what training uses). `model/fixtures.json` lists messages with their expected titles and per-word scores: a port is right when it matches them, scores within 0.002.
+This is everything a runtime needs to give the same titles as the shipped ones. The reference is `python/chat_title/` (its `features.py` is also what training uses). `model/fixtures.json` lists messages in many scripts with their expected titles and per-word scores: a port is right when it matches them, scores within 0.002.
 
-## `model/title.bin`
+## `model/title.bin` (version 2)
 
 Little-endian.
 
 | Bytes | Field |
 |---|---|
 | 4 | magic `CTTL` |
-| u32 | format version, `1` |
+| u32 | format version, `2` |
 | u32 | `D`, vector width (32) |
 | u32 | `LAYERS`, scan layers (2) |
-| u32 | `ROWS`, rows of the feature table (6217) |
+| u32 | `ROWS`, rows of the feature table (6251) |
 | u32 | `MAX_TOKENS`, words read (96) |
-| u32 | `MAX_WORDS`, most words in a title (6) |
+| u32 | `MAX_COST`, the most a title costs (12) |
 | u32 | `N`, tensors |
+| 4 × u32 | `NL`, `NU`, `NP`, `NS`: lengths of the four tables |
+| NL × (u32, u32) | **lower**: code point → its lowercase, sorted |
+| NU × (u32, u32) | **upper**: code point → its uppercase, sorted |
+| NP × (u32, u32) | **punct**: inclusive ranges of non-ASCII punctuation |
+| NS × (u32, u32) | **solo**: inclusive ranges of characters written without spaces (Han, kana) |
 | N × (u32, f32) | each tensor's length and scale |
 | … | each tensor's values as int8, in order; a value is `int8 × scale` |
+
+The tables come from Unicode, written by the exporter. Case maps keep only one-to-one mappings (`ß` has no upper; `İ` has no lower). Because they ship in the file, every runtime folds and cuts text the same way, whatever Unicode version it has.
 
 Tensors, in order (matrices row-major, `[out][in]`):
 
@@ -27,37 +34,48 @@ Tensors, in order (matrices row-major, `[out][in]`):
 
 ## Words
 
-Characters are Unicode code points. Blanks are space, tab, CR and LF. Each run of non-blank characters is a chunk. Cut off its leading and trailing characters that are in `. , : ; ! ? ( ) [ ] { } " ' « » “ ” ‘ ’ * ` < >`; what is left is the word's `core`, and what was cut is its `lead` and `trail`. Chunks with an empty core are skipped. `line` is true for the first word and for a word with an LF anywhere in the blanks since the previous word. Only the first `MAX_TOKENS` words are read.
+Characters are Unicode code points.
+
+**Blanks** are U+0009, U+000A, U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
+
+**Stripped** characters are the ASCII characters ``. , : ; ! ? ( ) [ ] { } " ' * ` < >`` and every character in **punct**.
+
+1. Each run of non-blank characters is a chunk. Remove its stripped characters from both ends. Skip the chunk if nothing is left.
+2. Cut what is left into pieces: each **solo** character is a piece, and so is each maximal run of other characters.
+3. Remove each piece's stripped characters from both ends. What is left is the word's `core`, and what was removed is its `lead` and `trail`. A piece with nothing left adds its characters to the `trail` of the word before it.
+4. The chunk's own stripped ends go before the first word's `lead` and after the last word's `trail`.
+5. `line` is true for the chunk's first word when the chunk is the first one, or when an LF comes in the blanks before it. `glued` is true for every word of a chunk except the first.
+
+Only the first `MAX_TOKENS` words are read.
 
 ## Features
 
-`lower(c)`: `A-Z` and `U+0410–U+042F` add 32, `U+0400–U+040F` add 80, `U+0490` becomes `U+0491`. Upper letters are `A-Z`, `U+0400–U+042F` and `U+0490`; lower letters are `a-z` and `U+0430–U+045F`.
+- `lower(c)` and `upper(c)` look `c` up in the tables, and are `c` itself when it is absent.
+- `fnv(cps, seed)`: 32-bit FNV-1a over code points. Start with `h = 2166136261 xor seed`, then for each `c` set `h = ((h xor c) × 16777619) mod 2³²`.
+- `bucket(x, edges)`: the index of the first edge that `x` is below, else the count of edges.
+- `mark(c)`: 1 for `, ， 、 ،`; 2 for `. 。 । ۔ ｡`; 3 for `: ：`; 4 for `; ； ؛`; 5 for `? ？ ؟`; 6 for `! ！`; 7 for `) ）`; else 8.
+- `punct(s)`: 0 if `s` is empty, else `mark` of its first character (for `lead`) or its last (for `trail`).
 
-`fnv(cps, seed)`: 32-bit FNV-1a over code points: `h = 2166136261 xor seed`, then for each `c`: `h = ((h xor c) × 16777619) mod 2³²`.
-
-`bucket(x, edges)`: the index of the first edge that `x` is below, else the count of edges.
-
-`punct(s)`: 0 if `s` is empty; else 1–7 for `, . : ; ? ! )` and 8 for anything else. `lead` uses its first character and `trail` uses its last.
-
-Every word's features are ten row indices. Let `low` be its core lowered, `n` its length in code points and `pos` its index:
+Every word's features are eleven row indices. Let `low` be its core lowered, `n` its length in code points and `pos` its index:
 
 | Row | Value |
 |---|---|
 | word | `fnv(low, 0) mod 4096` |
 | prefix | `4096 + fnv(low[0..3], 1) mod 1024` |
 | suffix | `5120 + fnv(low[n-3..n], 2) mod 1024` (the whole word if shorter) |
-| shape | `6144 + bits`: 1 first char upper; 2 `n > 1`, no lower letter and some upper; 4 a digit; 8 a char above 127; 16 one of `/ . _ - # @` |
-| length | `6176 + bucket(n, [2, 3, 4, 6, 9, 13])` |
-| position | `6183 + bucket(pos, [1, 2, 3, 4, 6, 9, 13, 21, 36])` |
-| lead | `6193 + punct(lead)` |
-| trail | `6202 + punct(trail)` |
-| line | `6211 + (1 if line else 0)` |
-| sentence | `6213 + min(sentences, 3)`, where `sentences` counts the earlier words whose trail ends in `. ? ! :` |
+| shape | `6144 + bits`: 1 the first character is in **lower** (it has a lowercase); 2 `n > 1`, none in **upper** and some in **lower**; 4 a digit `0-9`; 8 a character above 127; 16 one of `/ . _ - # @`; 32 the first character is **solo** |
+| length | `6208 + bucket(n, [2, 3, 4, 6, 9, 13])` |
+| position | `6215 + bucket(pos, [1, 2, 3, 4, 6, 9, 13, 21, 36])` |
+| lead | `6225 + punct(lead)` |
+| trail | `6234 + punct(trail)` |
+| line | `6243 + (1 if line else 0)` |
+| sentence | `6245 + min(sentences, 3)`, where `sentences` counts the earlier words whose `trail` ends in a mark of class 2, 3, 5 or 6 |
+| glued | `6249 + (1 if glued else 0)` |
 
 ## Model
 
 ```
-x[t]      = tanh(sum of emb[row] over the word's ten rows)
+x[t]      = tanh(sum of emb[row] over the word's eleven rows)
 for each layer:
   a_f     = sigmoid(dec_f);  a_b = sigmoid(dec_b)
   f[t]    = a_f * f[t-1] + (1 - a_f) * tanh(in_w · x[t] + in_b)          f[-1] = 0, t ascending
@@ -68,4 +86,10 @@ score[t]  = out_w · x[t] + out_b
 
 ## Title
 
-Over every run of 1 to `MAX_WORDS` consecutive words, take the one whose scores add up highest. Scan by start, then by end, both ascending, and replace the best only when a sum is strictly greater; start with the run made of the first word alone. The title is the cores of that run joined by single spaces, with its first character mapped by `upper` (the inverse of `lower`). A message with no words has the title `""`.
+A word whose core starts with a **solo** character costs 1; any other word costs 2.
+
+1. Over every run of consecutive words costing at most `MAX_COST` in total, take the one whose scores add up highest.
+2. Scan by start, then by end, both ascending. Replace the best only when a sum is strictly greater. Start with the run made of the first word alone.
+3. The title is the run's cores, joined by a space before each word that is not `glued`. Its first character is mapped by `upper`.
+
+A message with no words has the title `""`.

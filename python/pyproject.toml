@@ -1,7 +1,7 @@
 [project]
 name = "chat-title"
-version = "0.2.0"
-description = "A tiny model that names a chat from its first message. Pure Python, no dependencies."
+version = "0.3.0"
+description = "A tiny model that names a chat from its first message, in any language. Pure Python, no dependencies."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"

@@ -1,6 +1,6 @@
 # chat-title for Python
 
-A tiny model that names a chat from its first message. Pure Python, no dependencies, about 25 ms a title.
+A tiny model that names a chat from its first message, in any language. Pure Python, no dependencies, about 27 ms a title.
 
 ```sh
 pip install git+https://github.com/letstri/chat-title#subdirectory=python

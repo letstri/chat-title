@@ -1,56 +1,144 @@
 """Words and sparse features for the title model (SPEC.md). title.blood and js/index.js mirror
-this file exactly; train/ imports it."""
+this file exactly; train/ imports it.
 
-STRIP = set('.,:;!?()[]{}"\'«»“”‘’*`<>')
+The Unicode tables (case pairs, punctuation, scripts written without spaces) live in the model
+file, so every runtime cuts and folds text the same way whatever Unicode version it has."""
+import bisect
+import struct
+
 MAX_TOKENS = 96
+# A title is the best run of words costing at most MAX_COST: a word written with spaces costs 2,
+# a character of a script written without them (a Han character, a kana) costs 1.
+MAX_COST = 12
+
+STRIP = set(ord(c) for c in '.,:;!?()[]{}"\'«»“”‘’*`<>')
+BLANKS = {9, 10, 13, 32, 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000} | set(range(0x2000, 0x200B))
+# Marks that end a clause, by class: 1 `,` 2 `.` 3 `:` 4 `;` 5 `?` 6 `!` 7 `)`, in any script.
+MARKS = {',': 1, '，': 1, '、': 1, '،': 1, '.': 2, '。': 2, '।': 2, '۔': 2, '｡': 2, ':': 3, '：': 3,
+         ';': 4, '；': 4, '؛': 4, '?': 5, '？': 5, '؟': 5, '!': 6, '！': 6, ')': 7, '）': 7}
+MARKS = {ord(k): v for k, v in MARKS.items()}
 
 WORD, PRE, SUF = 4096, 1024, 1024
-SHAPE, LENB, POSB, PUNCT, LINE, SENT = 32, 7, 10, 9, 2, 4
 OFF_PRE = WORD
 OFF_SUF = OFF_PRE + PRE
 OFF_SHAPE = OFF_SUF + SUF
-OFF_LEN = OFF_SHAPE + SHAPE
-OFF_POS = OFF_LEN + LENB
-OFF_LEAD = OFF_POS + POSB
-OFF_TRAIL = OFF_LEAD + PUNCT
-OFF_LINE = OFF_TRAIL + PUNCT
-OFF_SENT = OFF_LINE + LINE
-ROWS = OFF_SENT + SENT
-FEATURES = 10
+OFF_LEN = OFF_SHAPE + 64
+OFF_POS = OFF_LEN + 7
+OFF_LEAD = OFF_POS + 10
+OFF_TRAIL = OFF_LEAD + 9
+OFF_LINE = OFF_TRAIL + 9
+OFF_SENT = OFF_LINE + 2
+OFF_GLUE = OFF_SENT + 4
+ROWS = OFF_GLUE + 2
+FEATURES = 11
 
 
-def tokens(text):
-    """Whitespace chunks with leading and trailing punctuation cut off: (core, lead, trail, newline_before)."""
-    out, nl = [], True
-    i, n = 0, len(text)
+class Tables:
+    """lower and upper: simple one-to-one case maps; punct: non-ASCII punctuation; solo: scripts
+    written without spaces, each character its own word. Both sets are sorted inclusive ranges."""
+    def __init__(self, lower, upper, punct, solo):
+        self.lower, self.upper, self.punct, self.solo = lower, upper, punct, solo
+        self._p, self._s = [a for a, _ in punct], [a for a, _ in solo]
+
+    def stripped(self, c):
+        return c in STRIP or (c > 127 and within(self.punct, self._p, c))
+
+    def is_solo(self, c):
+        return within(self.solo, self._s, c)
+
+
+def within(rs, starts, c):
+    i = bisect.bisect_right(starts, c) - 1
+    return i >= 0 and c <= rs[i][1]
+
+
+def build_tables():
+    """The tables from this Python's Unicode database, as the exporter writes them."""
+    import unicodedata
+    lower, upper, punct = {}, {}, set()
+    for c in range(0x110000):
+        ch = chr(c)
+        if 0xD800 <= c <= 0xDFFF: continue
+        lo, up = ch.lower(), ch.upper()
+        if len(lo) == 1 and lo != ch: lower[c] = ord(lo)
+        if len(up) == 1 and up != ch: upper[c] = ord(up)
+        if c > 127 and unicodedata.category(ch).startswith('P'): punct.add(c)
+    solo = set()
+    for a, b in [(0x3040, 0x30FF), (0x31F0, 0x31FF), (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFF66, 0xFF9F), (0x20000, 0x3FFFF)]:
+        solo |= set(range(a, b + 1))
+    solo -= punct
+    return Tables(lower, upper, ranges(punct), ranges(solo))
+
+
+def ranges(s):
+    out, c = [], sorted(s)
+    for x in c:
+        if out and out[-1][1] == x - 1: out[-1][1] = x
+        else: out.append([x, x])
+    return out
+
+
+def pack_tables(t):
+    """The tables' part of title.bin: counts, then pairs and inclusive ranges."""
+    lo, up, pu, so = sorted(t.lower.items()), sorted(t.upper.items()), t.punct, t.solo
+    out = struct.pack('<4I', len(lo), len(up), len(pu), len(so))
+    for xs in (lo, up, pu, so):
+        out += b''.join(struct.pack('<2I', a, b) for a, b in xs)
+    return out
+
+
+def unpack_tables(blob, at):
+    n = struct.unpack_from('<4I', blob, at); at += 16
+    parts = []
+    for k in n:
+        parts.append([struct.unpack_from('<2I', blob, at + 8 * i) for i in range(k)]); at += 8 * k
+    return Tables(dict(parts[0]), dict(parts[1]), [list(r) for r in parts[2]], [list(r) for r in parts[3]]), at
+
+
+def tokens(text, t):
+    """Words: (core, lead, trail, line, glued). A chunk between blanks loses the punctuation on its
+    ends; a character of a solo script is a word of its own; a word is glued when no blank comes
+    before it."""
+    out, line = [], True
+    cs = [ord(c) for c in text]
+    i, n = 0, len(cs)
     while i < n and len(out) < MAX_TOKENS:
-        if text[i] in ' \t\r\n':
-            if text[i] == '\n': nl = True
+        if cs[i] in BLANKS:
+            if cs[i] == 10: line = True
             i += 1
             continue
         j = i
-        while j < n and text[j] not in ' \t\r\n': j += 1
-        chunk = text[i:j]
-        a, b = 0, len(chunk)
-        while a < b and chunk[a] in STRIP: a += 1
-        while b > a and chunk[b - 1] in STRIP: b -= 1
-        if a < b:
-            out.append((chunk[a:b], chunk[:a], chunk[b:], nl))
-            nl = False
+        while j < n and cs[j] not in BLANKS: j += 1
+        a, z = i, j
+        while a < z and t.stripped(cs[a]): a += 1
+        while z > a and t.stripped(cs[z - 1]): z -= 1
+        if a < z:
+            first = len(out)
+            k = a
+            while k < z and len(out) < MAX_TOKENS:
+                if t.is_solo(cs[k]):
+                    e = k + 1
+                else:
+                    e = k
+                    while e < z and not t.is_solo(cs[e]): e += 1
+                pa, pz = k, e
+                while pa < pz and t.stripped(cs[pa]): pa += 1
+                while pz > pa and t.stripped(cs[pz - 1]): pz -= 1
+                if pa == pz:
+                    # Only punctuation between solo characters: it trails the word before.
+                    w = out[-1]; out[-1] = (w[0], w[1], w[2] + text_of(cs, k, e), w[3], w[4])
+                else:
+                    out.append((text_of(cs, pa, pz), text_of(cs, k, pa), text_of(cs, pz, e), line and len(out) == first, len(out) > first))
+                k = e
+            out[first] = (out[first][0], text_of(cs, i, a) + out[first][1]) + out[first][2:]
+            out[-1] = (out[-1][0], out[-1][1], out[-1][2] + text_of(cs, z, j)) + out[-1][3:]
+            line = False
         i = j
     return out
 
 
-def lower(c):
-    if 65 <= c <= 90: return c + 32
-    if 0x410 <= c <= 0x42F: return c + 32
-    if 0x400 <= c <= 0x40F: return c + 80
-    if c == 0x490: return 0x491
-    return c
-
-
-def is_upper(c):
-    return 65 <= c <= 90 or 0x400 <= c <= 0x42F or c == 0x490
+def text_of(cs, a, b):
+    return ''.join(map(chr, cs[a:b]))
 
 
 def fnv(cps, seed):
@@ -61,7 +149,7 @@ def fnv(cps, seed):
 
 
 def bucket(x, edges):
-    """Index of the first edge `x` is below, else the last index."""
+    """Index of the first edge `x` is below, else the count of edges."""
     for i, e in enumerate(edges):
         if x < e: return i
     return len(edges)
@@ -69,22 +157,22 @@ def bucket(x, edges):
 
 def punct(s, last):
     if not s: return 0
-    c = s[-1] if last else s[0]
-    return {',': 1, '.': 2, ':': 3, ';': 4, '?': 5, '!': 6, ')': 7}.get(c, 8)
+    return MARKS.get(ord(s[-1] if last else s[0]), 8)
 
 
-def features(text):
-    """One row of FEATURES table indices per token."""
+def features(text, t):
+    """FEATURES rows of the table for each word."""
     rows, sent = [], 0
-    for pos, (core, lead, trail, nl) in enumerate(tokens(text)):
+    for pos, (core, lead, trail, nl, glued) in enumerate(tokens(text, t)):
         cps = [ord(c) for c in core]
-        low = [lower(c) for c in cps]
+        low = [t.lower.get(c, c) for c in cps]
         shape = 0
-        if is_upper(cps[0]): shape |= 1
-        if len(cps) > 1 and all(not (97 <= c <= 122 or 0x430 <= c <= 0x45F) for c in cps) and any(is_upper(c) for c in cps): shape |= 2
+        if cps[0] in t.lower: shape |= 1
+        if len(cps) > 1 and not any(c in t.upper for c in cps) and any(c in t.lower for c in cps): shape |= 2
         if any(48 <= c <= 57 for c in cps): shape |= 4
         if any(c > 127 for c in cps): shape |= 8
         if any(c in (47, 46, 95, 45, 35, 64) for c in cps): shape |= 16
+        if t.is_solo(cps[0]): shape |= 32
         rows.append([
             fnv(low, 0) % WORD,
             OFF_PRE + fnv(low[:3], 1) % PRE,
@@ -96,21 +184,31 @@ def features(text):
             OFF_TRAIL + punct(trail, True),
             OFF_LINE + (1 if nl else 0),
             OFF_SENT + min(sent, 3),
+            OFF_GLUE + (1 if glued else 0),
         ])
-        if trail and trail[-1] in '.?!:': sent += 1
+        if trail and MARKS.get(ord(trail[-1]), 0) in (2, 3, 5, 6): sent += 1
     return rows
 
 
-def render(text, keep):
-    """The title from the kept tokens: their cores joined by spaces, the first letter raised."""
-    words = [t[0] for t, k in zip(tokens(text), keep) if k]
-    s = ' '.join(words)
-    return s[:1] if not s else chr(upper(ord(s[0]))) + s[1:]
+def cost(word, t):
+    return 1 if t.is_solo(ord(word[0][0])) else 2
 
 
-def upper(c):
-    if 97 <= c <= 122: return c - 32
-    if 0x430 <= c <= 0x44F: return c - 32
-    if 0x450 <= c <= 0x45F: return c - 80
-    if c == 0x491: return 0x490
-    return c
+def best_run(scores, words, t):
+    """(start, end) of the run of words costing at most MAX_COST whose scores add up highest; the
+    first word alone to begin with, replaced only by a strictly higher sum."""
+    best, top = (0, 1), scores[0]
+    for a in range(len(scores)):
+        total, spent = 0.0, 0
+        for b in range(a, len(scores)):
+            spent += cost(words[b], t)
+            if spent > MAX_COST: break
+            total += scores[b]
+            if total > top: top, best = total, (a, b + 1)
+    return best
+
+
+def render(words, a, b, t):
+    """The words joined as the message wrote them (a space unless glued), the first letter raised."""
+    s = ''.join((w[0] if k == a or w[4] else ' ' + w[0]) for k, w in enumerate(words[a:b], a))
+    return chr(t.upper.get(ord(s[0]), ord(s[0]))) + s[1:] if s else ''

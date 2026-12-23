@@ -1,16 +1,19 @@
 namespace chat_title
 
-// The title model (trained by train/title.py, which this file mirrors): every word of the first
-// message gets a sum of learned vectors for hashes of its spelling and its shape, two scans
-// along the words in both directions give it context, and a score says whether the title keeps
-// it. The title is the best run of kept words, read as written.
+// The title model (SPEC.md; trained by train/title.py): every word of the first message gets a
+// sum of learned vectors for hashes of its spelling and its shape, two scans along the words in
+// both directions give it context, and a score says whether the title keeps it. The title is the
+// best run of kept words, read as written. Case, punctuation and the scripts written without
+// spaces come from Unicode tables stored with the weights (TITLE_TABLES).
 
 /// Width of every vector in the model.
 priv const D: u64 = 32
 priv const LAYERS: u64 = 2
-/// Words of a message the model reads, and the most a title keeps.
+/// Words of a message the model reads.
 priv const MAX_TOKENS: u64 = 96
-priv const MAX_WORDS: u64 = 6
+/// The most a title costs: a spaced word costs 2, a solo character (Han, kana) 1.
+priv const MAX_COST: u64 = 12
+priv const FEATURES: u64 = 11
 
 priv const WORD: u64 = 4096
 priv const PRE: u64 = 1024
@@ -18,22 +21,67 @@ priv const SUF: u64 = 1024
 priv const OFF_PRE: u64 = 4096
 priv const OFF_SUF: u64 = 5120
 priv const OFF_SHAPE: u64 = 6144
-priv const OFF_LEN: u64 = 6176
-priv const OFF_POS: u64 = 6183
-priv const OFF_LEAD: u64 = 6193
-priv const OFF_TRAIL: u64 = 6202
-priv const OFF_LINE: u64 = 6211
-priv const OFF_SENT: u64 = 6213
-priv const ROWS: u64 = 6217
+priv const OFF_LEN: u64 = 6208
+priv const OFF_POS: u64 = 6215
+priv const OFF_LEAD: u64 = 6225
+priv const OFF_TRAIL: u64 = 6234
+priv const OFF_LINE: u64 = 6243
+priv const OFF_SENT: u64 = 6245
+priv const OFF_GLUE: u64 = 6249
+priv const ROWS: u64 = 6251
 
 /// One word of a message: its text without the punctuation around it, the marks before and
-/// after it, and whether it starts a line.
+/// after it, whether it starts a line, and whether it follows the word before with no blank.
 pub struct Word {
     core: str,
     lead: str,
     trail: str,
     line: bool,
+    glued: bool,
 }
+
+/// Where each of the four tables starts in TITLE_TABLES, and its length in pairs.
+priv fn table(k: u64) -> (u64, u64) {
+    let at: u64 = 4
+    for i in 0..k { at += TITLE_TABLES[i].to_u64() * 2 }
+    (at, TITLE_TABLES[k].to_u64())
+}
+
+/// The pair whose first word is `c` in table `k` (sorted pairs), as its second word.
+priv fn lookup(k: u64, c: u32) -> Option<u32> {
+    let (at, n) = table(k)
+    let lo: u64 = 0
+    let hi = n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let key = TITLE_TABLES[at + mid * 2]
+        if key == c { return .Some(TITLE_TABLES[at + mid * 2 + 1]) }
+        if key < c { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+/// Whether `c` is in table `k`'s sorted inclusive ranges.
+priv fn within(k: u64, c: u32) -> bool {
+    let (at, n) = table(k)
+    let lo: u64 = 0
+    let hi = n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c < TITLE_TABLES[at + mid * 2] { hi = mid } else if c > TITLE_TABLES[at + mid * 2 + 1] { lo = mid + 1 } else { return true }
+    }
+    false
+}
+
+priv fn fold_char(c: u32) -> u32 { lookup(0, c) ?? c }
+
+priv fn raise_char(c: u32) -> u32 { lookup(1, c) ?? c }
+
+priv fn has_lower(c: u32) -> bool { lookup(0, c).is_some() }
+
+priv fn has_upper(c: u32) -> bool { lookup(1, c).is_some() }
+
+priv fn is_solo(c: u32) -> bool { within(3, c) }
 
 /// Punctuation cut off the ends of a word.
 priv fn stripped(c: u32) -> bool {
@@ -42,67 +90,73 @@ priv fn stripped(c: u32) -> bool {
         for k in 0..marks.len() { if marks.byte(k).to_u32() == c { return true } }
         return false
     }
-    c == 0xAB || c == 0xBB || c == 0x201C || c == 0x201D || c == 0x2018 || c == 0x2019
+    c == 0xAB || c == 0xBB || c == 0x201C || c == 0x201D || c == 0x2018 || c == 0x2019 || within(2, c)
 }
 
-priv fn blank(c: u32) -> bool { c == 32 || c == 9 || c == 13 || c == 10 }
+priv fn blank(c: u32) -> bool {
+    c == 9 || c == 10 || c == 13 || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+}
 
-/// The message's first MAX_TOKENS words.
+/// The message's first MAX_TOKENS words. A chunk between blanks loses the punctuation on its
+/// ends; a character of a solo script is a word of its own.
 pub fn words(text: str) -> Vec<Word> {
+    // Every character and the byte it starts at; the last offset is the end.
+    let cs: Vec<u32> = []
+    let at: Vec<u64> = []
+    let p: u64 = 0
+    while p < text.len() {
+        let d = std.text.decode_char(text, p)
+        cs.push(d.c.to_u64().to_u32())
+        at.push(p)
+        p += d.len
+    }
+    at.push(text.len())
     let out: Vec<Word> = []
     let line = true
     let i: u64 = 0
-    while i < text.len() && out.len() < MAX_TOKENS {
-        let b = text.byte(i)
-        if b == 32 || b == 9 || b == 13 || b == 10 {
-            if b == 10 { line = true }
+    let n = cs.len()
+    while i < n && out.len() < MAX_TOKENS {
+        if blank(cs[i]) {
+            if cs[i] == 10 { line = true }
             i += 1
             continue
         }
-        // The chunk's characters, by where each starts; the last entry is where it ends.
-        let at: Vec<u64> = []
-        let cs: Vec<u32> = []
         let j = i
-        while j < text.len() {
-            let d = std.text.decode_char(text, j)
-            if blank(d.c.to_u64().to_u32()) { break }
-            at.push(j)
-            cs.push(d.c.to_u64().to_u32())
-            j += d.len
-        }
-        at.push(j)
-        let a: u64 = 0
-        let z = cs.len()
+        while j < n && !blank(cs[j]) { j += 1 }
+        let a = i
+        let z = j
         while a < z && stripped(cs[a]) { a += 1 }
         while z > a && stripped(cs[z - 1]) { z -= 1 }
         if a < z {
-            out.push(Word { core: text[at[a]..at[z]].clone(), lead: text[i..at[a]].clone(), trail: text[at[z]..j].clone(), line })
+            let first = out.len()
+            let k = a
+            while k < z && out.len() < MAX_TOKENS {
+                let e = k + 1
+                if !is_solo(cs[k]) { while e < z && !is_solo(cs[e]) { e += 1 } }
+                let pa = k
+                let pz = e
+                while pa < pz && stripped(cs[pa]) { pa += 1 }
+                while pz > pa && stripped(cs[pz - 1]) { pz -= 1 }
+                if pa == pz {
+                    // Only punctuation between solo characters: it trails the word before.
+                    let last = out.len() - 1
+                    out[last].trail.push(text[at[k]..at[e]])
+                } else {
+                    out.push(Word { core: text[at[pa]..at[pz]].clone(), lead: text[at[k]..at[pa]].clone(), trail: text[at[pz]..at[e]].clone(), line: line && out.len() == first, glued: out.len() > first })
+                }
+                k = e
+            }
+            let lead = text[at[i]..at[a]].clone()
+            lead.push(out[first].lead)
+            out[first].lead = lead
+            let last = out.len() - 1
+            out[last].trail.push(text[at[z]..at[j]])
             line = false
         }
         i = j
     }
     out
 }
-
-priv fn fold_char(c: u32) -> u32 {
-    if c >= 65 && c <= 90 { return c + 32 }
-    if c >= 0x410 && c <= 0x42F { return c + 32 }
-    if c >= 0x400 && c <= 0x40F { return c + 80 }
-    if c == 0x490 { return 0x491 }
-    c
-}
-
-priv fn raise_char(c: u32) -> u32 {
-    if c >= 97 && c <= 122 { return c - 32 }
-    if c >= 0x430 && c <= 0x44F { return c - 32 }
-    if c >= 0x450 && c <= 0x45F { return c - 80 }
-    if c == 0x491 { return 0x490 }
-    c
-}
-
-priv fn is_upper(c: u32) -> bool { (c >= 65 && c <= 90) || (c >= 0x400 && c <= 0x42F) || c == 0x490 }
-
-priv fn is_lower(c: u32) -> bool { (c >= 97 && c <= 122) || (c >= 0x430 && c <= 0x45F) }
 
 /// 32-bit FNV-1a over `cs[a..b]`, its basis moved by `seed`.
 priv fn fnv(cs: Vec<u32>, a: u64, b: u64, seed: u64) -> u64 {
@@ -117,16 +171,32 @@ priv fn bucket(x: u64, edges: [u64]) -> u64 {
     edges.len()
 }
 
-/// Class of the mark next to the word: none, one of `,.:;?!)`, or another.
-priv fn punct(s: str, last: bool) -> u64 {
-    if s.is_empty() { return 0 }
-    let b = if last { s.byte(s.len() - 1) } else { s.byte(0) }
-    let marks = ",.:;?!)"
-    for k in 0..marks.len() { if marks.byte(k) == b { return k + 1 } }
+/// The class of a clause mark in any script: 1 `,` 2 `.` 3 `:` 4 `;` 5 `?` 6 `!` 7 `)`, else 8.
+priv fn mark(c: u32) -> u64 {
+    if c == 44 || c == 0xFF0C || c == 0x3001 || c == 0x60C { return 1 }
+    if c == 46 || c == 0x3002 || c == 0x964 || c == 0x6D4 || c == 0xFF61 { return 2 }
+    if c == 58 || c == 0xFF1A { return 3 }
+    if c == 59 || c == 0xFF1B || c == 0x61B { return 4 }
+    if c == 63 || c == 0xFF1F || c == 0x61F { return 5 }
+    if c == 33 || c == 0xFF01 { return 6 }
+    if c == 41 || c == 0xFF09 { return 7 }
     8
 }
 
-/// Each word's rows of the feature table, ten a word.
+priv fn first_char(s: str) -> u32 { std.text.decode_char(s, 0).c.to_u64().to_u32() }
+
+priv fn last_char(s: str) -> u32 {
+    let c: u32 = 0
+    for x in s.chars() { c = x.to_u64().to_u32() }
+    c
+}
+
+priv fn punct(s: str, last: bool) -> u64 {
+    if s.is_empty() { return 0 }
+    mark(if last { last_char(s) } else { first_char(s) })
+}
+
+/// Each word's FEATURES rows of the feature table.
 priv fn features(ws: Vec<Word>) -> Vec<u64> {
     let out: Vec<u64> = []
     let sent: u64 = 0
@@ -138,15 +208,15 @@ priv fn features(ws: Vec<Word>) -> Vec<u64> {
         for c in cs { low.push(fold_char(c)) }
         let n = cs.len()
         let shape: u64 = 0
-        if is_upper(cs[0]) { shape = shape | 1 }
+        if has_lower(cs[0]) { shape = shape | 1 }
         let caps = n > 1
         let any_upper = false
         let digit = false
         let wide = false
         let inner = false
         for c in cs {
-            if is_lower(c) { caps = false }
-            if is_upper(c) { any_upper = true }
+            if has_upper(c) { caps = false }
+            if has_lower(c) { any_upper = true }
             if c >= 48 && c <= 57 { digit = true }
             if c > 127 { wide = true }
             if c == 47 || c == 46 || c == 95 || c == 45 || c == 35 || c == 64 { inner = true }
@@ -155,6 +225,7 @@ priv fn features(ws: Vec<Word>) -> Vec<u64> {
         if digit { shape = shape | 4 }
         if wide { shape = shape | 8 }
         if inner { shape = shape | 16 }
+        if is_solo(cs[0]) { shape = shape | 32 }
         out.push(fnv(low, 0, n, 0) % WORD)
         out.push(OFF_PRE + fnv(low, 0, std.num.min(n, 3), 1) % PRE)
         out.push(OFF_SUF + fnv(low, if n > 3 { n - 3 } else { 0 }, n, 2) % SUF)
@@ -165,9 +236,10 @@ priv fn features(ws: Vec<Word>) -> Vec<u64> {
         out.push(OFF_TRAIL + punct(w.trail, true))
         out.push(OFF_LINE + (if w.line { 1 } else { 0 }))
         out.push(OFF_SENT + std.num.min(sent, 3))
+        out.push(OFF_GLUE + (if w.glued { 1 } else { 0 }))
         if !w.trail.is_empty() {
-            let b = w.trail.byte(w.trail.len() - 1)
-            if b == '.' || b == '?' || b == '!' || b == ':' { sent += 1 }
+            let m = mark(last_char(w.trail))
+            if m == 2 || m == 3 || m == 5 || m == 6 { sent += 1 }
         }
     }
     out
@@ -213,7 +285,7 @@ pub fn scores(ws: Vec<Word>) -> Vec<f32> {
     for t in 0..n {
         for d in 0..D {
             let s: f32 = 0.0
-            for f in 0..10 { s += TITLE_WEIGHTS[emb_at + rows[t * 10 + f] * D + d].to_f32() }
+            for f in 0..FEATURES { s += TITLE_WEIGHTS[emb_at + rows[t * FEATURES + f] * D + d].to_f32() }
             x.push(std.f32.tanh(s * emb_scale))
         }
     }
@@ -273,13 +345,16 @@ pub fn scores(ws: Vec<Word>) -> Vec<f32> {
     out
 }
 
-/// The run of at most MAX_WORDS words whose scores add up highest, as (first, end).
-priv fn best_run(s: Vec<f32>) -> (u64, u64) {
+/// The run of words costing at most MAX_COST whose scores add up highest, as (first, end).
+priv fn best_run(s: Vec<f32>, ws: Vec<Word>) -> (u64, u64) {
     let best: (u64, u64) = (0, 1)
     let top = s[0]
     for a in 0..s.len() {
         let sum: f32 = 0.0
-        for b in a..std.num.min(a + MAX_WORDS, s.len()) {
+        let spent: u64 = 0
+        for b in a..s.len() {
+            spent += if is_solo(first_char(ws[b].core)) { 1 } else { 2 }
+            if spent > MAX_COST { break }
             sum += s[b]
             if sum > top {
                 top = sum
@@ -294,10 +369,12 @@ priv fn best_run(s: Vec<f32>) -> (u64, u64) {
 pub fn of(text: str) -> str {
     let ws = words(text)
     if ws.is_empty() { return "" }
-    let (a, z) = best_run(scores(ws))
-    let parts: Vec<str> = []
-    for k in a..z { parts.push(ws[k].core.clone()) }
-    let s = std.text.join(parts, " ")
+    let (a, z) = best_run(scores(ws), ws)
+    let s = ""
+    for k in a..z {
+        if k > a && !ws[k].glued { s.push(" ") }
+        s.push(ws[k].core)
+    }
     let first = std.text.decode_char(s, 0)
     let out = ""
     std.text.push_char(mut out, std.text.Char(raise_char(first.c.to_u64().to_u32())))

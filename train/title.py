@@ -3,28 +3,33 @@
   python title.py DATA_DIR               train, then export
   python title.py --export CHECKPOINT    export a trained checkpoint again
 
-DATA_DIR holds teacher rows ({"text", "title"}, from label.py): real*.jsonl from corpus.py,
-of which a sixth is held out as the test set, and synthl*.jsonl from synth.py and synth_like.py.
+DATA_DIR holds teacher rows ({"text", "title"}, from label.py): real*.jsonl from corpus.py, of
+which a sixth is held out as the test set; synthl*.jsonl from synth.py and synth_like.py; and
+lang*.jsonl from synth_lang.py (with "lang"), of which a sixth of each language is held out.
 The export writes model/title.bin (SPEC.md), model/fixtures.json (what the int8 model titles a
 few messages, which every runtime's tests check), and the copies the runtimes ship.
 """
-import base64, glob, json, os, random, struct, sys
+import base64, collections, glob, json, os, random, struct, sys
 import torch, torch.nn as nn
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python", "chat_title"))
-from features import tokens, features, render, ROWS, FEATURES, MAX_TOKENS, lower
+from features import tokens, features, render, best_run, build_tables, pack_tables, ROWS, FEATURES, MAX_TOKENS, MAX_COST
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-
-D, LAYERS, MAX_WORDS = 32, 2, 6
+T = build_tables()
+D, LAYERS = 32, 2
 torch.manual_seed(0); random.seed(0)
 
 
+def fold(s):
+    return ''.join(chr(T.lower.get(ord(c), ord(c))) for c in s)
+
+
 def align(text, title):
-    """Which tokens of `text` the teacher's title copied, in order, or None if it did not copy them."""
-    toks = [''.join(chr(lower(ord(c))) for c in t[0]) for t in tokens(text)]
+    """Which words of `text` the teacher's title copied, in order, or None if it did not copy them."""
+    toks = [fold(w[0]) for w in tokens(text, T)]
     keep, at = [0] * len(toks), 0
-    for w in tokens(title):
-        w = ''.join(chr(lower(ord(c))) for c in w[0])
+    for w in tokens(title, T):
+        w = fold(w[0])
         while at < len(toks) and toks[at] != w: at += 1
         if at == len(toks): return None
         keep[at] = 1; at += 1
@@ -75,43 +80,39 @@ def batch(rows):
     return idx, y, m
 
 
-def pick(s):
-    """The run of at most MAX_WORDS tokens whose logits add up highest (best_run in title.blood)."""
-    best, top = (0, 1), s[0]
-    for a in range(len(s)):
-        total = 0.0
-        for b in range(a, min(a + MAX_WORDS, len(s))):
-            total += s[b]
-            if total > top: top, best = total, (a, b + 1)
-    return [1 if best[0] <= i < best[1] else 0 for i in range(len(s))]
+def pick(s, words):
+    a, b = best_run(s, words, T)
+    return [1 if a <= i < b else 0 for i in range(len(s))]
 
 
 def evaluate(model, rows):
+    """Word F1 against the teacher, and the share of titles it matches exactly."""
     model.eval(); tp = fp = fn = exact = 0
     with torch.no_grad():
         for i in range(0, len(rows), 256):
             b = rows[i:i + 256]; idx, y, m = batch([(r[0], r[1]) for r in b])
             p = model(idx, m)
             for j, r in enumerate(b):
-                k = pick(p[j, :len(r[1])].tolist())
+                k = pick(p[j, :len(r[1])].tolist(), r[4])
                 tp += sum(a and g for a, g in zip(k, r[1])); fp += sum(a and not g for a, g in zip(k, r[1])); fn += sum(g and not a for a, g in zip(k, r[1]))
                 exact += k == r[1]
     model.train()
     pr, rc = tp / max(tp + fp, 1), tp / max(tp + fn, 1)
-    return 2 * pr * rc / max(pr + rc, 1e-9), exact / len(rows)
+    return round(2 * pr * rc / max(pr + rc, 1e-9), 3), round(exact / max(len(rows), 1), 3)
 
 
 def load(paths):
+    """(features, kept, text, title, words, lang) for every row whose title the words can make."""
     rows, dropped = [], 0
     for p in paths:
         for line in open(p):
             d = json.loads(line)
-            if not isinstance(d.get('title'), str): continue
+            if not isinstance(d.get('title'), str) or not isinstance(d.get('text'), str): continue
             # Final prefixes later messages with its meter line; first messages never have one.
             if d['text'].startswith('[meter]'): d['text'] = d['text'].split('\n', 1)[-1]
             k = align(d['text'], d['title'])
             if k is None: dropped += 1; continue
-            rows.append((features(d['text']), k, d['text'], d['title']))
+            rows.append((features(d['text'], T), k, d['text'], d['title'], tokens(d['text'], T), d.get('lang', '')))
     return rows, dropped
 
 
@@ -119,13 +120,19 @@ def main():
     data = sys.argv[1]
     real, dr = load(sorted(glob.glob(f'{data}/real*.jsonl')))
     synth, ds = load(sorted(glob.glob(f'{data}/synthl*.jsonl')))
-    print(f'real {len(real)} (+{dr} not copied), synthetic {len(synth)} (+{ds})')
-    random.shuffle(real)
-    test = real[:len(real) // 6]; train = real[len(real) // 6:] + synth
+    langs, dl = load(sorted(glob.glob(f'{data}/lang*.jsonl')))
+    print(f'real {len(real)} (+{dr} not copied), synthetic {len(synth)} (+{ds}), other languages {len(langs)} (+{dl})')
+    random.shuffle(real); random.shuffle(langs)
+    by_lang = collections.defaultdict(list)
+    for r in langs: by_lang[r[5]].append(r)
+    test = real[:len(real) // 6]
+    lang_test = {l: rs[:len(rs) // 6] for l, rs in by_lang.items()}
+    train = real[len(real) // 6:] + synth + [r for l, rs in by_lang.items() for r in rs[len(rs) // 6:]]
     model = Model(); opt = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=1e-4)
-    epochs = 15
+    epochs = 8
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, 3e-3, total_steps=epochs * ((len(train) + 63) // 64))
     lossf = nn.BCEWithLogitsLoss(reduction='none', pos_weight=torch.tensor(3.0))
+    all_lang_test = [r for rs in lang_test.values() for r in rs]
     for ep in range(epochs):
         random.shuffle(train)
         for i in range(0, len(train), 64):
@@ -136,15 +143,16 @@ def main():
             loss = (lossf(model(idx, m), y) * m).sum() / m.sum()
             opt.zero_grad(); loss.backward(); opt.step(); sched.step()
         if ep % 5 == 4 or ep == epochs - 1:
-            print(f'epoch {ep + 1} loss {loss.item():.3f} test f1/exact {evaluate(model, test)} train {evaluate(model, train[:500])}')
+            print(f'epoch {ep + 1} loss {loss.item():.3f} real test {evaluate(model, test)} languages test {evaluate(model, all_lang_test)}')
     quantize(model)
-    print(f'int8 test f1/exact {evaluate(model, test)}')
+    print(f'int8: real test f1/exact {evaluate(model, test)}, languages {evaluate(model, all_lang_test)}')
+    for l in sorted(lang_test): print(f'  {l:24} {evaluate(model, lang_test[l])} of {len(lang_test[l])}')
     model.eval()
     with torch.no_grad():
-        for r in test[:25]:
-            idx, _, m = batch([(r[0], r[1])])
-            k = pick(model(idx, m)[0].tolist())
-            print(f'{render(r[2], k)!r:45} teacher {r[3]!r:40} <- {r[2][:70]!r}')
+        for r in test[:10] + [rs[0] for rs in lang_test.values() if rs][:30]:
+            k = pick(model(*batch([(r[0], r[1])])[::2])[0].tolist(), r[4])
+            a = k.index(1); b = a + sum(k)
+            print(f'{render(r[4], a, b, T)!r:45} teacher {r[3]!r:40} <- {r[2][:60]!r}')
     torch.save(model.state_dict(), f'{data}/title.pt')
     export(model)
 
@@ -174,7 +182,8 @@ def export(model):
     for n in NAMES:
         t = sd[n].float().flatten(); sc = scale(t)
         q.append(torch.round(t / sc).clamp(-127, 127).to(torch.int8).numpy()); scales.append(sc)
-    head = struct.pack('<4s7I', b'CTTL', 1, D, LAYERS, ROWS, MAX_TOKENS, MAX_WORDS, len(NAMES))
+    tables = pack_tables(T)
+    head = struct.pack('<4s7I', b'CTTL', 2, D, LAYERS, ROWS, MAX_TOKENS, MAX_COST, len(NAMES)) + tables
     head += b''.join(struct.pack('<If', len(t), sc) for t, sc in zip(q, scales))
     blob = head + b''.join(t.tobytes() for t in q)
     os.makedirs(f'{ROOT}/model', exist_ok=True)
@@ -185,9 +194,15 @@ def export(model):
         f.write('// Generated by train/title.py from model/title.bin. Do not edit.\n')
         f.write(f'export default "{base64.b64encode(blob).decode()}";\n')
     flat = [int(x) for t in q for x in t.tolist()]
+    words = list(struct.unpack(f'<{len(tables) // 4}I', tables))
     with open(f'{ROOT}/weights.blood', 'w') as f:
-        f.write('namespace chat_title\n\n/// Generated by train/title.py from model/title.bin: the tensors as int8, in the order\n/// title.blood reads them, and one scale per tensor. Do not edit.\n')
+        f.write('namespace chat_title\n\n// Generated by train/title.py from model/title.bin. Do not edit.\n\n')
+        f.write('/// The Unicode tables as title.bin stores them: four counts, then lower pairs, upper pairs,\n/// punctuation ranges and solo ranges, two words each.\n')
+        f.write(f'pub const TITLE_TABLES: [u32; {len(words)}] = [')
+        for i in range(0, len(words), 16): f.write('\n    ' + ', '.join(map(str, words[i:i + 16])) + ',')
+        f.write('\n]\n\n/// One scale per tensor.\n')
         f.write(f'pub const TITLE_SCALES: [f32; {len(scales)}] = [{", ".join(repr(float(x)) for x in scales)}]\n\n')
+        f.write('/// The tensors as int8, in the order title.blood reads them.\n')
         f.write(f'pub const TITLE_WEIGHTS: [i8; {len(flat)}] = [')
         for i in range(0, len(flat), 64): f.write('\n    ' + ', '.join(map(str, flat[i:i + 64])) + ',')
         f.write('\n]\n')
@@ -195,20 +210,31 @@ def export(model):
     cases = []
     with torch.no_grad():
         for text in PARITY:
-            n = len(tokens(text))
-            sc = model(*batch([(features(text), [0] * n)])[::2])[0].tolist() if n else []
-            cases.append({'text': text, 'title': render(text, pick(sc)) if n else '', 'scores': [round(x, 4) for x in sc]})
-            if n and margin(sc) < 0.05: print('warning: a near tie in', repr(text))
+            ws = tokens(text, T)
+            sc = model(*batch([(features(text, T), [0] * len(ws))])[::2])[0].tolist() if ws else []
+            cases.append({'text': text, 'title': render(ws, *best_run(sc, ws, T), T) if ws else '', 'scores': [round(x, 4) for x in sc]})
+            if ws and margin(sc, ws) < 0.05: print('warning: a near tie in', repr(text))
     json.dump(cases, open(f'{ROOT}/model/fixtures.json', 'w'), ensure_ascii=False, indent=1)
     with open(f'{ROOT}/title_tests.blood', 'w') as f:
         f.write('namespace chat_title\n\n// Generated by train/title.py from model/fixtures.json: what the int8 model in PyTorch\n// titles these messages, so the Blood inference is checked against it.\n\ntest "the title model matches its training" {\n')
         for c in cases: f.write(f'    assert of({json.dumps(c["text"], ensure_ascii=False)}) == {json.dumps(c["title"], ensure_ascii=False)}\n')
-        f.write('}\n')
+        f.write('}\n\ntest "the title model scores words as in training" {\n')
+        for c in cases:
+            if not c['scores']: continue
+            f.write(f'    near(scores(words({json.dumps(c["text"], ensure_ascii=False)})), [{", ".join(repr(float(x)) for x in c["scores"])}])\n')
+        f.write('}\n\npriv fn near(got: Vec<f32>, want: [f32]) {\n    assert got.len() == want.len()\n    for i in 0..got.len() { assert std.f32.abs(got[i] - want[i]) < 0.002 }\n}\n')
 
 
-def margin(s):
+def margin(s, words):
     """How far the best run's score is above the next best, so float differences cannot flip it."""
-    runs = sorted((sum(s[a:b]) for a in range(len(s)) for b in range(a + 1, min(a + MAX_WORDS, len(s)) + 1)), reverse=True)
+    runs = []
+    for a in range(len(s)):
+        spent = total = 0
+        for b in range(a, len(s)):
+            spent += 1 if T.is_solo(ord(words[b][0][0])) else 2
+            if spent > MAX_COST: break
+            total += s[b]; runs.append(total)
+    runs.sort(reverse=True)
     return runs[0] - runs[1] if len(runs) > 1 else 1.0
 
 
@@ -224,6 +250,15 @@ PARITY = [
     'Migrate the users table to add an archived_at column, nullable, and update the ORM model.',
     'hi',
     '  ...  ',
+    '登录页面在手机上显示不正常，帮我修复一下CSS',
+    'ログイン画面でボタンが反応しないので直してください',
+    '로그인 페이지에서 버튼이 작동하지 않아요, 고쳐주세요',
+    'Bitte füge einen Dark Mode zu den Einstellungen hinzu',
+    'Corrige el error de validación en el formulario de registro',
+    'أضف وضعًا داكنًا إلى صفحة الإعدادات',
+    'लॉगिन पेज पर बटन काम नहीं कर रहा है, इसे ठीक करो',
+    'แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้',
+    'Γιατί αποτυγχάνει το deploy στο staging;',
 ]
 
 

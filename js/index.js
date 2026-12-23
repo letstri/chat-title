@@ -1,25 +1,34 @@
 // chat-title: names a chat from its first message. Mirrors SPEC.md; model/title.bin is in weights.js.
 import weights from "./weights.js";
 
-const STRIP = new Set('.,:;!?()[]{}"\'«»“”‘’*`<>');
-const BLANK = new Set(" \t\r\n");
-const OFF = { pre: 4096, suf: 5120, shape: 6144, len: 6176, pos: 6183, lead: 6193, trail: 6202, line: 6211, sent: 6213 };
+const STRIP = new Set(Array.from('.,:;!?()[]{}"\'«»“”‘’*`<>', (c) => c.codePointAt(0)));
+const BLANKS = new Set([9, 10, 13, 32, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a]);
+const MARKS = new Map(Object.entries({ ",": 1, "，": 1, "、": 1, "،": 1, ".": 2, "。": 2, "।": 2, "۔": 2, "｡": 2, ":": 3, "：": 3, ";": 4, "；": 4, "؛": 4, "?": 5, "？": 5, "؟": 5, "!": 6, "！": 6, ")": 7, "）": 7 }).map(([k, v]) => [k.codePointAt(0), v]));
+const OFF = { pre: 4096, suf: 5120, shape: 6144, len: 6208, pos: 6215, lead: 6225, trail: 6234, line: 6243, sent: 6245, glue: 6249 };
 
 let model = null;
 
-/** Reads model/title.bin: the header, then each tensor's int8 values times its scale. */
+/** Reads model/title.bin: the header, the Unicode tables, then each tensor's int8 values times its scale. */
 function load() {
   if (model) return model;
   const bin = typeof atob === "function" ? Uint8Array.from(atob(weights), (c) => c.charCodeAt(0)) : new Uint8Array(Buffer.from(weights, "base64"));
   const v = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
-  const magic = String.fromCharCode(...bin.subarray(0, 4));
-  if (magic !== "CTTL" || v.getUint32(4, true) !== 1) throw new Error("chat-title: not a version 1 model");
-  const [D, layers, rows, maxTokens, maxWords, n] = [8, 12, 16, 20, 24, 28].map((at) => v.getUint32(at, true));
+  const u32 = (at) => v.getUint32(at, true);
+  if (String.fromCharCode(...bin.subarray(0, 4)) !== "CTTL" || u32(4) !== 2) throw new Error("chat-title: not a version 2 model");
+  const [D, layers, , maxTokens, maxCost, n] = [8, 12, 16, 20, 24, 28].map(u32);
+  let at = 48;
+  const pairs = (k) => { const out = []; for (let i = 0; i < k; i++, at += 8) out.push([u32(at), u32(at + 4)]); return out; };
+  const counts = [32, 36, 40, 44].map(u32);
+  const lower = new Map(pairs(counts[0]));
+  const upper = new Map(pairs(counts[1]));
+  const punct = pairs(counts[2]);
+  const solo = pairs(counts[3]);
+  const heads = at;
+  at += n * 8;
   const tensors = [];
-  let at = 32 + n * 8;
   for (let i = 0; i < n; i++) {
-    const len = v.getUint32(32 + i * 8, true);
-    const scale = v.getFloat32(36 + i * 8, true);
+    const len = u32(heads + i * 8);
+    const scale = v.getFloat32(heads + i * 8 + 4, true);
     const t = new Float32Array(len);
     for (let k = 0; k < len; k++) t[k] = v.getInt8(at + k) * scale;
     tensors.push(t);
@@ -29,44 +38,68 @@ function load() {
   const take = () => tensors[next++];
   const emb = take();
   const scans = [];
-  for (let l = 0; l < layers; l++) {
-    scans.push({ inW: take(), inB: take(), backW: take(), backB: take(), decF: take(), decB: take(), mixW: take(), mixB: take() });
-  }
-  model = { D, rows, maxTokens, maxWords, emb, scans, outW: take(), outB: take() };
+  for (let l = 0; l < layers; l++) scans.push({ inW: take(), inB: take(), backW: take(), backB: take(), decF: take(), decB: take(), mixW: take(), mixB: take() });
+  model = { D, maxTokens, maxCost, lower, upper, punct, solo, emb, scans, outW: take(), outB: take() };
   return model;
 }
 
-/** The message's first words: text without surrounding punctuation, the marks around it, and whether it starts a line. */
+/** Whether `c` is in the sorted inclusive ranges `rs`. */
+function within(rs, c) {
+  let lo = 0, hi = rs.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (c < rs[mid][0]) hi = mid - 1;
+    else if (c > rs[mid][1]) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
+const stripped = (m, c) => STRIP.has(c) || (c > 127 && within(m.punct, c));
+const fromCps = (cs, a, b) => String.fromCodePoint(...cs.slice(a, b));
+
+/**
+ * The words the model reads. A chunk between blanks loses the punctuation on its ends; a character
+ * of a script written without spaces is a word of its own; a word is glued when no blank comes before it.
+ */
 export function words(text) {
-  const { maxTokens } = load();
-  const cs = Array.from(text);
+  const m = load();
+  const cs = Array.from(text, (c) => c.codePointAt(0));
   const out = [];
   let line = true;
   let i = 0;
-  while (i < cs.length && out.length < maxTokens) {
-    if (BLANK.has(cs[i])) {
-      if (cs[i] === "\n") line = true;
+  while (i < cs.length && out.length < m.maxTokens) {
+    if (BLANKS.has(cs[i])) {
+      if (cs[i] === 10) line = true;
       i++;
       continue;
     }
     let j = i;
-    while (j < cs.length && !BLANK.has(cs[j])) j++;
+    while (j < cs.length && !BLANKS.has(cs[j])) j++;
     let a = i, z = j;
-    while (a < z && STRIP.has(cs[a])) a++;
-    while (z > a && STRIP.has(cs[z - 1])) z--;
+    while (a < z && stripped(m, cs[a])) a++;
+    while (z > a && stripped(m, cs[z - 1])) z--;
     if (a < z) {
-      out.push({ core: cs.slice(a, z).join(""), lead: cs.slice(i, a).join(""), trail: cs.slice(z, j).join(""), line });
+      const first = out.length;
+      let k = a;
+      while (k < z && out.length < m.maxTokens) {
+        let e = k + 1;
+        if (!within(m.solo, cs[k])) while (e < z && !within(m.solo, cs[e])) e++;
+        let pa = k, pz = e;
+        while (pa < pz && stripped(m, cs[pa])) pa++;
+        while (pz > pa && stripped(m, cs[pz - 1])) pz--;
+        if (pa === pz) out[out.length - 1].trail += fromCps(cs, k, e);
+        else out.push({ core: fromCps(cs, pa, pz), lead: fromCps(cs, k, pa), trail: fromCps(cs, pz, e), line: line && out.length === first, glued: out.length > first });
+        k = e;
+      }
+      out[first].lead = fromCps(cs, i, a) + out[first].lead;
+      out[out.length - 1].trail += fromCps(cs, z, j);
       line = false;
     }
     i = j;
   }
   return out;
 }
-
-const lower = (c) => (c >= 65 && c <= 90) || (c >= 0x410 && c <= 0x42f) ? c + 32 : c >= 0x400 && c <= 0x40f ? c + 80 : c === 0x490 ? 0x491 : c;
-const upper = (c) => (c >= 97 && c <= 122) || (c >= 0x430 && c <= 0x44f) ? c - 32 : c >= 0x450 && c <= 0x45f ? c - 80 : c === 0x491 ? 0x490 : c;
-const isUpper = (c) => (c >= 65 && c <= 90) || (c >= 0x400 && c <= 0x42f) || c === 0x490;
-const isLower = (c) => (c >= 97 && c <= 122) || (c >= 0x430 && c <= 0x45f);
 
 function fnv(cps, seed) {
   let h = (2166136261 ^ seed) >>> 0;
@@ -75,25 +108,22 @@ function fnv(cps, seed) {
 }
 
 const bucket = (x, edges) => { const i = edges.findIndex((e) => x < e); return i < 0 ? edges.length : i; };
+const lastCp = (s) => { const cs = Array.from(s); return cs[cs.length - 1].codePointAt(0); };
+const punct = (s, last) => (s ? MARKS.get(last ? lastCp(s) : s.codePointAt(0)) ?? 8 : 0);
 
-function punct(s, last) {
-  if (!s) return 0;
-  const k = ",.:;?!)".indexOf(last ? s[s.length - 1] : s[0]);
-  return k < 0 ? 8 : k + 1;
-}
-
-/** Each word's ten rows of the feature table. */
-function features(ws) {
+/** Each word's eleven rows of the feature table. */
+function features(m, ws) {
   let sent = 0;
   return ws.map((w, pos) => {
     const cps = Array.from(w.core, (c) => c.codePointAt(0));
-    const low = cps.map(lower);
+    const low = cps.map((c) => m.lower.get(c) ?? c);
     let shape = 0;
-    if (isUpper(cps[0])) shape |= 1;
-    if (cps.length > 1 && !cps.some(isLower) && cps.some(isUpper)) shape |= 2;
+    if (m.lower.has(cps[0])) shape |= 1;
+    if (cps.length > 1 && !cps.some((c) => m.upper.has(c)) && cps.some((c) => m.lower.has(c))) shape |= 2;
     if (cps.some((c) => c >= 48 && c <= 57)) shape |= 4;
     if (cps.some((c) => c > 127)) shape |= 8;
     if (cps.some((c) => [47, 46, 95, 45, 35, 64].includes(c))) shape |= 16;
+    if (within(m.solo, cps[0])) shape |= 32;
     const row = [
       fnv(low, 0) % 4096,
       OFF.pre + (fnv(low.slice(0, 3), 1) % 1024),
@@ -105,29 +135,27 @@ function features(ws) {
       OFF.trail + punct(w.trail, true),
       OFF.line + (w.line ? 1 : 0),
       OFF.sent + Math.min(sent, 3),
+      OFF.glue + (w.glued ? 1 : 0),
     ];
-    if (w.trail && ".?!:".includes(w.trail[w.trail.length - 1])) sent++;
+    if (w.trail && [2, 3, 5, 6].includes(MARKS.get(lastCp(w.trail)))) sent++;
     return row;
   });
 }
 
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 
-/** How likely the title keeps each word, as a logit. */
-export function scores(text) {
-  const m = load();
+function run(m, ws) {
   const { D } = m;
-  const ws = words(text);
   const n = ws.length;
   let x = new Float64Array(n * D);
-  features(ws).forEach((row, t) => {
+  features(m, ws).forEach((row, t) => {
     for (let d = 0; d < D; d++) {
       let s = 0;
       for (const r of row) s += m.emb[r * D + d];
       x[t * D + d] = Math.tanh(s);
     }
   });
-  const scan = (w, b, dec, t, d, h) => {
+  const step = (w, b, dec, t, d, h) => {
     let v = b[d];
     for (let k = 0; k < D; k++) v += w[d * D + k] * x[t * D + k];
     const a = sigmoid(dec[d]);
@@ -137,9 +165,9 @@ export function scores(text) {
     const f = new Float64Array(n * D), b = new Float64Array(n * D);
     for (let d = 0; d < D; d++) {
       let h = 0;
-      for (let t = 0; t < n; t++) f[t * D + d] = h = scan(L.inW, L.inB, L.decF, t, d, h);
+      for (let t = 0; t < n; t++) f[t * D + d] = h = step(L.inW, L.inB, L.decF, t, d, h);
       h = 0;
-      for (let t = n - 1; t >= 0; t--) b[t * D + d] = h = scan(L.backW, L.backB, L.decB, t, d, h);
+      for (let t = n - 1; t >= 0; t--) b[t * D + d] = h = step(L.backW, L.backB, L.decB, t, d, h);
     }
     const next = new Float64Array(n * D);
     for (let t = 0; t < n; t++) {
@@ -161,23 +189,32 @@ export function scores(text) {
   return out;
 }
 
+/** How likely the title keeps each word of `words(text)`, as a logit. */
+export function scores(text) {
+  const m = load();
+  return run(m, words(text));
+}
+
 /** A title for a chat from its first message, or "" for a message with no words. */
 export function title(text) {
+  const m = load();
   const ws = words(text);
   if (!ws.length) return "";
-  const s = scores(text);
-  const { maxWords } = load();
+  const s = run(m, ws);
+  // The run of words costing at most maxCost (2 a spaced word, 1 a solo character) that scores highest.
   let best = [0, 1], top = s[0];
   for (let a = 0; a < s.length; a++) {
-    let sum = 0;
-    for (let b = a; b < Math.min(a + maxWords, s.length); b++) {
+    let sum = 0, spent = 0;
+    for (let b = a; b < s.length; b++) {
+      spent += within(m.solo, ws[b].core.codePointAt(0)) ? 1 : 2;
+      if (spent > m.maxCost) break;
       sum += s[b];
       if (sum > top) { top = sum; best = [a, b + 1]; }
     }
   }
-  const t = ws.slice(best[0], best[1]).map((w) => w.core).join(" ");
+  const t = ws.slice(best[0], best[1]).map((w, k) => (k === 0 || w.glued ? w.core : " " + w.core)).join("");
   const first = t.codePointAt(0);
-  return String.fromCodePoint(upper(first)) + t.slice(first > 0xffff ? 2 : 1);
+  return String.fromCodePoint(m.upper.get(first) ?? first) + t.slice(first > 0xffff ? 2 : 1);
 }
 
 export default title;

@@ -1,6 +1,6 @@
 # chat-title for JavaScript
 
-A tiny model that names a chat from its first message. No dependencies; Node, Deno, Bun and browsers; about 1 ms a title.
+A tiny model that names a chat from its first message, in any language. No dependencies; Node, Deno, Bun and browsers; about 2 ms a title.
 
 ```sh
 pnpm add github:letstri/chat-title#path:/js

@@ -5,14 +5,50 @@ namespace chat_title
 
 test "the title model matches its training" {
     assert of("fix the build") == "Fix the build"
-    assert of("додай темну тему в налаштування і збережи вибір користувача") == "Додай темну тему в налаштування"
+    assert of("додай темну тему в налаштування і збережи вибір користувача") == "Додай темну тему в налаштування і"
     assert of("Add a Settings page to this app: a nav link, a page with a theme choice and a save button.") == "Add a Settings page to"
     assert of("[Image #1] кнопка зберегти не працює на мобільному, пофікси") == "Кнопка зберегти не працює на мобільному"
-    assert of("You are a subagent spawned by another session. Review GitHub PR #42 of this repository and report blockers.") == "#42 of this repository and report"
+    assert of("You are a subagent spawned by another session. Review GitHub PR #42 of this repository and report blockers.") == "Review GitHub PR #42 of this"
     assert of("чому не відкривається модалка після логіну? глянь LoginForm.tsx") == "Чому не відкривається модалка після логіну"
-    assert of("Can you explain how the server replays chats to the window?") == "How the server replays chats to"
+    assert of("Can you explain how the server replays chats to the window?") == "Server replays chats to the window"
     assert of("перенеси логіку оплати в окремий сервіс billing") == "Перенеси логіку оплати в окремий сервіс"
     assert of("Migrate the users table to add an archived_at column, nullable, and update the ORM model.") == "Table to add an archived_at column"
     assert of("hi") == "Hi"
     assert of("  ...  ") == ""
+    assert of("登录页面在手机上显示不正常，帮我修复一下CSS") == "手机上显示不正常"
+    assert of("ログイン画面でボタンが反応しないので直してください") == "ログイン画面でボタンが"
+    assert of("로그인 페이지에서 버튼이 작동하지 않아요, 고쳐주세요") == "페이지에서 버튼이 작동하지 않아요"
+    assert of("Bitte füge einen Dark Mode zu den Einstellungen hinzu") == "Dark Mode zu den Einstellungen hinzu"
+    assert of("Corrige el error de validación en el formulario de registro") == "Corrige el error de validación en"
+    assert of("أضف وضعًا داكنًا إلى صفحة الإعدادات") == "أضف وضعًا داكنًا إلى صفحة الإعدادات"
+    assert of("लॉगिन पेज पर बटन काम नहीं कर रहा है, इसे ठीक करो") == "पेज पर बटन काम नहीं कर"
+    assert of("แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้") == "แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้"
+    assert of("Γιατί αποτυγχάνει το deploy στο staging;") == "Αποτυγχάνει το deploy στο staging"
+}
+
+test "the title model scores words as in training" {
+    near(scores(words("fix the build")), [5.2165, 2.3375, 6.1486])
+    near(scores(words("додай темну тему в налаштування і збережи вибір користувача")), [3.2872, 3.94, 5.5546, 3.5818, 4.4764, 0.145, -0.6384, -0.6335, -3.3221])
+    near(scores(words("Add a Settings page to this app: a nav link, a page with a theme choice and a save button.")), [4.3571, 0.3969, 5.1478, 3.241, 1.6985, -2.0614, -1.6629, -3.2302, -0.5084, 0.0735, -3.8146, -2.026, -3.5468, -4.4503, -3.8078, -4.5941, -6.5942, -6.9652, -5.9819, -3.4811])
+    near(scores(words("[Image #1] кнопка зберегти не працює на мобільному, пофікси")), [-4.7679, -5.8606, 4.6284, 5.8857, 5.8391, 4.7556, 2.2576, 1.4575, -1.0334])
+    near(scores(words("You are a subagent spawned by another session. Review GitHub PR #42 of this repository and report blockers.")), [-6.9269, -6.3314, -7.0736, -6.6901, -5.8063, -6.3626, -6.0647, -4.8253, 3.5125, 3.4047, 3.4303, 3.7672, 2.2796, 0.1473, 1.0831, -1.8483, -2.2486, -5.088])
+    near(scores(words("чому не відкривається модалка після логіну? глянь LoginForm.tsx")), [1.0299, 4.4449, 4.985, 6.9972, 4.3583, 3.7495, -4.9126, -4.6935])
+    near(scores(words("Can you explain how the server replays chats to the window?")), [-4.9458, -4.7356, 1.7336, 0.3978, -1.6898, 2.922, 2.1561, 3.631, 3.1629, 0.9079, 2.4184])
+    near(scores(words("перенеси логіку оплати в окремий сервіс billing")), [3.6896, 3.7756, 3.1569, 2.4209, 2.8356, 2.4089, 2.0745])
+    near(scores(words("Migrate the users table to add an archived_at column, nullable, and update the ORM model.")), [3.1555, -3.1667, 0.6687, 2.4512, 0.1176, 3.9303, 1.5315, 5.1539, 3.7714, -1.0468, -5.6858, -4.3072, -7.4073, -6.1552, -5.5686])
+    near(scores(words("hi")), [2.7611])
+    near(scores(words("登录页面在手机上显示不正常，帮我修复一下CSS")), [-2.0944, -0.5121, -0.938, 0.7396, -2.2396, 0.4176, 0.2748, 2.3871, 3.7334, 3.0835, 2.3293, 2.7159, 0.7692, -6.2459, -7.3612, -5.0748, -3.3432, -2.9283, -1.7679, 0.4904])
+    near(scores(words("ログイン画面でボタンが反応しないので直してください")), [1.8451, 2.6691, 1.4051, 1.9368, 2.7429, 0.9135, -1.0349, 0.8518, 1.3093, 1.4243, 0.3494, -0.6401, 0.2196, -4.0289, -5.3939, -5.0384, -6.2113, -5.5203, -2.0963, -2.8297, -2.2148, -3.5016, -2.1555, -2.1191, -1.0643])
+    near(scores(words("로그인 페이지에서 버튼이 작동하지 않아요, 고쳐주세요")), [-1.0355, 3.197, 4.0007, 4.6615, 3.7049, -0.285])
+    near(scores(words("Bitte füge einen Dark Mode zu den Einstellungen hinzu")), [-3.8944, -3.375, -0.7031, 3.7579, 4.3415, 5.5509, 1.4329, 2.3931, 2.6767])
+    near(scores(words("Corrige el error de validación en el formulario de registro")), [3.4686, 1.4927, 3.735, 2.0395, 2.7789, 0.5469, -1.1641, -0.647, -2.7302, -1.3069])
+    near(scores(words("أضف وضعًا داكنًا إلى صفحة الإعدادات")), [2.1681, 3.7445, 4.5155, 3.1815, 1.7016, 2.5552])
+    near(scores(words("लॉगिन पेज पर बटन काम नहीं कर रहा है, इसे ठीक करो")), [-2.5206, 1.3639, 0.734, 1.5316, 1.726, 2.7517, 1.8218, 0.6111, -0.708, -1.5821, 1.8989, 2.0665])
+    near(scores(words("แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้")), [3.1839, 4.5171])
+    near(scores(words("Γιατί αποτυγχάνει το deploy στο staging;")), [-1.6794, 2.3561, 1.5751, 5.945, 4.5949, 4.8466])
+}
+
+priv fn near(got: Vec<f32>, want: [f32]) {
+    assert got.len() == want.len()
+    for i in 0..got.len() { assert std.f32.abs(got[i] - want[i]) < 0.002 }
 }
