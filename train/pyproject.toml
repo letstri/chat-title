@@ -1,0 +1,6 @@
+[project]
+name = "final-title"
+version = "0.1.0"
+description = "Trains final's title model: uv run title.py DATA_DIR"
+requires-python = ">=3.12"
+dependencies = ["torch>=2.5", "numpy"]

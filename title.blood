@@ -1,0 +1,306 @@
+namespace chat_title
+
+// The title model (trained by train/title.py, which this file mirrors): every word of the first
+// message gets a sum of learned vectors for hashes of its spelling and its shape, two scans
+// along the words in both directions give it context, and a score says whether the title keeps
+// it. The title is the best run of kept words, read as written.
+
+/// Width of every vector in the model.
+priv const D: u64 = 32
+priv const LAYERS: u64 = 2
+/// Words of a message the model reads, and the most a title keeps.
+priv const MAX_TOKENS: u64 = 96
+priv const MAX_WORDS: u64 = 6
+
+priv const WORD: u64 = 4096
+priv const PRE: u64 = 1024
+priv const SUF: u64 = 1024
+priv const OFF_PRE: u64 = 4096
+priv const OFF_SUF: u64 = 5120
+priv const OFF_SHAPE: u64 = 6144
+priv const OFF_LEN: u64 = 6176
+priv const OFF_POS: u64 = 6183
+priv const OFF_LEAD: u64 = 6193
+priv const OFF_TRAIL: u64 = 6202
+priv const OFF_LINE: u64 = 6211
+priv const OFF_SENT: u64 = 6213
+priv const ROWS: u64 = 6217
+
+/// One word of a message: its text without the punctuation around it, the marks before and
+/// after it, and whether it starts a line.
+pub struct Word {
+    core: str,
+    lead: str,
+    trail: str,
+    line: bool,
+}
+
+/// Punctuation cut off the ends of a word.
+priv fn stripped(c: u32) -> bool {
+    if c < 128 {
+        let marks = ".,:;!?()[]{}\"'*`<>"
+        for k in 0..marks.len() { if marks.byte(k).to_u32() == c { return true } }
+        return false
+    }
+    c == 0xAB || c == 0xBB || c == 0x201C || c == 0x201D || c == 0x2018 || c == 0x2019
+}
+
+priv fn blank(c: u32) -> bool { c == 32 || c == 9 || c == 13 || c == 10 }
+
+/// The message's first MAX_TOKENS words.
+pub fn words(text: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let line = true
+    let i: u64 = 0
+    while i < text.len() && out.len() < MAX_TOKENS {
+        let b = text.byte(i)
+        if b == 32 || b == 9 || b == 13 || b == 10 {
+            if b == 10 { line = true }
+            i += 1
+            continue
+        }
+        // The chunk's characters, by where each starts; the last entry is where it ends.
+        let at: Vec<u64> = []
+        let cs: Vec<u32> = []
+        let j = i
+        while j < text.len() {
+            let d = std.text.decode_char(text, j)
+            if blank(d.c.to_u64().to_u32()) { break }
+            at.push(j)
+            cs.push(d.c.to_u64().to_u32())
+            j += d.len
+        }
+        at.push(j)
+        let a: u64 = 0
+        let z = cs.len()
+        while a < z && stripped(cs[a]) { a += 1 }
+        while z > a && stripped(cs[z - 1]) { z -= 1 }
+        if a < z {
+            out.push(Word { core: text[at[a]..at[z]].clone(), lead: text[i..at[a]].clone(), trail: text[at[z]..j].clone(), line })
+            line = false
+        }
+        i = j
+    }
+    out
+}
+
+priv fn fold_char(c: u32) -> u32 {
+    if c >= 65 && c <= 90 { return c + 32 }
+    if c >= 0x410 && c <= 0x42F { return c + 32 }
+    if c >= 0x400 && c <= 0x40F { return c + 80 }
+    if c == 0x490 { return 0x491 }
+    c
+}
+
+priv fn raise_char(c: u32) -> u32 {
+    if c >= 97 && c <= 122 { return c - 32 }
+    if c >= 0x430 && c <= 0x44F { return c - 32 }
+    if c >= 0x450 && c <= 0x45F { return c - 80 }
+    if c == 0x491 { return 0x490 }
+    c
+}
+
+priv fn is_upper(c: u32) -> bool { (c >= 65 && c <= 90) || (c >= 0x400 && c <= 0x42F) || c == 0x490 }
+
+priv fn is_lower(c: u32) -> bool { (c >= 97 && c <= 122) || (c >= 0x430 && c <= 0x45F) }
+
+/// 32-bit FNV-1a over `cs[a..b]`, its basis moved by `seed`.
+priv fn fnv(cs: Vec<u32>, a: u64, b: u64, seed: u64) -> u64 {
+    let h: u64 = 2166136261 ^ seed
+    for k in a..b { h = ((h ^ cs[k].to_u64()) * 16777619) & 0xFFFFFFFF }
+    h
+}
+
+/// Index of the first edge `x` is below, else the count of edges.
+priv fn bucket(x: u64, edges: [u64]) -> u64 {
+    for i in 0..edges.len() { if x < edges[i] { return i } }
+    edges.len()
+}
+
+/// Class of the mark next to the word: none, one of `,.:;?!)`, or another.
+priv fn punct(s: str, last: bool) -> u64 {
+    if s.is_empty() { return 0 }
+    let b = if last { s.byte(s.len() - 1) } else { s.byte(0) }
+    let marks = ",.:;?!)"
+    for k in 0..marks.len() { if marks.byte(k) == b { return k + 1 } }
+    8
+}
+
+/// Each word's rows of the feature table, ten a word.
+priv fn features(ws: Vec<Word>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let sent: u64 = 0
+    for pos in 0..ws.len() {
+        let w = ws[pos]
+        let cs: Vec<u32> = []
+        for c in w.core.chars() { cs.push(c.to_u64().to_u32()) }
+        let low: Vec<u32> = []
+        for c in cs { low.push(fold_char(c)) }
+        let n = cs.len()
+        let shape: u64 = 0
+        if is_upper(cs[0]) { shape = shape | 1 }
+        let caps = n > 1
+        let any_upper = false
+        let digit = false
+        let wide = false
+        let inner = false
+        for c in cs {
+            if is_lower(c) { caps = false }
+            if is_upper(c) { any_upper = true }
+            if c >= 48 && c <= 57 { digit = true }
+            if c > 127 { wide = true }
+            if c == 47 || c == 46 || c == 95 || c == 45 || c == 35 || c == 64 { inner = true }
+        }
+        if caps && any_upper { shape = shape | 2 }
+        if digit { shape = shape | 4 }
+        if wide { shape = shape | 8 }
+        if inner { shape = shape | 16 }
+        out.push(fnv(low, 0, n, 0) % WORD)
+        out.push(OFF_PRE + fnv(low, 0, std.num.min(n, 3), 1) % PRE)
+        out.push(OFF_SUF + fnv(low, if n > 3 { n - 3 } else { 0 }, n, 2) % SUF)
+        out.push(OFF_SHAPE + shape)
+        out.push(OFF_LEN + bucket(n, [2, 3, 4, 6, 9, 13]))
+        out.push(OFF_POS + bucket(pos, [1, 2, 3, 4, 6, 9, 13, 21, 36]))
+        out.push(OFF_LEAD + punct(w.lead, false))
+        out.push(OFF_TRAIL + punct(w.trail, true))
+        out.push(OFF_LINE + (if w.line { 1 } else { 0 }))
+        out.push(OFF_SENT + std.num.min(sent, 3))
+        if !w.trail.is_empty() {
+            let b = w.trail.byte(w.trail.len() - 1)
+            if b == '.' || b == '?' || b == '!' || b == ':' { sent += 1 }
+        }
+    }
+    out
+}
+
+/// The weights, read in the order train/title.py writes them.
+@derive(Copy)
+priv struct Reader { at: u64 = 0, tensor: u64 = 0 }
+
+/// The next tensor of `n` weights, dequantized.
+priv fn Reader.take(mut r: Reader, n: u64) -> Vec<f32> {
+    let scale = TITLE_SCALES[r.tensor]
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for k in 0..n { out.push(TITLE_WEIGHTS[r.at + k].to_f32() * scale) }
+    r.at += n
+    r.tensor += 1
+    out
+}
+
+/// `w` (rows of `cols`) times `x[at..at + cols]`, plus `bias`, into `out`.
+priv fn affine(w: Vec<f32>, bias: Vec<f32>, x: Vec<f32>, at: u64, cols: u64, mut out: Vec<f32>) {
+    out.clear()
+    for o in 0..bias.len() {
+        let s = bias[o]
+        let row = o * cols
+        for k in 0..cols { s += w[row + k] * x[at + k] }
+        out.push(s)
+    }
+}
+
+priv fn sigmoid(x: f32) -> f32 { 1.0 / (1.0 + std.f32.exp(-x)) }
+
+/// How likely the title keeps each word, as a logit.
+pub fn scores(ws: Vec<Word>) -> Vec<f32> {
+    let n = ws.len()
+    let r = Reader {}
+    let emb_at = r.at
+    r.at += ROWS * D
+    r.tensor += 1
+    let emb_scale = TITLE_SCALES[0]
+    let rows = features(ws)
+    let x: Vec<f32> = []
+    for t in 0..n {
+        for d in 0..D {
+            let s: f32 = 0.0
+            for f in 0..10 { s += TITLE_WEIGHTS[emb_at + rows[t * 10 + f] * D + d].to_f32() }
+            x.push(std.f32.tanh(s * emb_scale))
+        }
+    }
+    let u: Vec<f32> = []
+    let cat: Vec<f32> = []
+    let mixed: Vec<f32> = []
+    for _ in 0..LAYERS {
+        let inf_w = r.take(D * D)
+        let inf_b = r.take(D)
+        let inb_w = r.take(D * D)
+        let inb_b = r.take(D)
+        let decf = r.take(D)
+        let decb = r.take(D)
+        let mix_w = r.take(3 * D * D)
+        let mix_b = r.take(D)
+        // Forward and backward states for every word.
+        let f: Vec<f32> = Vec.with_capacity(n * D)
+        let b: Vec<f32> = Vec.with_capacity(n * D)
+        for _ in 0..n * D { f.push(0.0); b.push(0.0) }
+        for d in 0..D {
+            let af = sigmoid(decf[d])
+            let ab = sigmoid(decb[d])
+            let hf: f32 = 0.0
+            for t in 0..n {
+                let v: f32 = inf_b[d]
+                for k in 0..D { v += inf_w[d * D + k] * x[t * D + k] }
+                hf = af * hf + (1.0 - af) * std.f32.tanh(v)
+                f[t * D + d] = hf
+            }
+            let hb: f32 = 0.0
+            for i in 0..n {
+                let t = n - 1 - i
+                let v: f32 = inb_b[d]
+                for k in 0..D { v += inb_w[d * D + k] * x[t * D + k] }
+                hb = ab * hb + (1.0 - ab) * std.f32.tanh(v)
+                b[t * D + d] = hb
+            }
+        }
+        let next: Vec<f32> = Vec.with_capacity(n * D)
+        for t in 0..n {
+            cat.clear()
+            for k in 0..D { cat.push(x[t * D + k]) }
+            for k in 0..D { cat.push(f[t * D + k]) }
+            for k in 0..D { cat.push(b[t * D + k]) }
+            affine(mix_w, mix_b, cat, 0, 3 * D, mut mixed)
+            for k in 0..D { next.push(x[t * D + k] + std.f32.tanh(mixed[k])) }
+        }
+        x = next
+    }
+    let out_w = r.take(D)
+    let out_b = r.take(1)
+    let out: Vec<f32> = []
+    for t in 0..n {
+        affine(out_w, out_b, x, t * D, D, mut u)
+        out.push(u[0])
+    }
+    out
+}
+
+/// The run of at most MAX_WORDS words whose scores add up highest, as (first, end).
+priv fn best_run(s: Vec<f32>) -> (u64, u64) {
+    let best: (u64, u64) = (0, 1)
+    let top = s[0]
+    for a in 0..s.len() {
+        let sum: f32 = 0.0
+        for b in a..std.num.min(a + MAX_WORDS, s.len()) {
+            sum += s[b]
+            if sum > top {
+                top = sum
+                best = (a, b + 1)
+            }
+        }
+    }
+    best
+}
+
+/// A title for a chat from its first message, or "" for a message with no words.
+pub fn of(text: str) -> str {
+    let ws = words(text)
+    if ws.is_empty() { return "" }
+    let (a, z) = best_run(scores(ws))
+    let parts: Vec<str> = []
+    for k in a..z { parts.push(ws[k].core.clone()) }
+    let s = std.text.join(parts, " ")
+    let first = std.text.decode_char(s, 0)
+    let out = ""
+    std.text.push_char(mut out, std.text.Char(raise_char(first.c.to_u64().to_u32())))
+    out.push(s[first.len..s.len()])
+    out
+}
