@@ -9,11 +9,12 @@ namespace chat_title
 /// Width of every vector in the model.
 priv const D: u64 = 32
 priv const LAYERS: u64 = 2
-/// Words of a message the model reads.
+/// Words of a message the model reads, and words of the text of its images after them.
 priv const MAX_TOKENS: u64 = 96
+priv const MAX_IMAGE_TOKENS: u64 = 64
 /// The most a title costs: a spaced word costs 2, a solo character (Han, kana) 1.
 priv const MAX_COST: u64 = 12
-priv const FEATURES: u64 = 11
+priv const FEATURES: u64 = 12
 
 priv const WORD: u64 = 4096
 priv const PRE: u64 = 1024
@@ -28,16 +29,19 @@ priv const OFF_TRAIL: u64 = 6234
 priv const OFF_LINE: u64 = 6243
 priv const OFF_SENT: u64 = 6245
 priv const OFF_GLUE: u64 = 6249
-priv const ROWS: u64 = 6251
+priv const OFF_SOURCE: u64 = 6251
+priv const ROWS: u64 = 6253
 
-/// One word of a message: its text without the punctuation around it, the marks before and
-/// after it, whether it starts a line, and whether it follows the word before with no blank.
+/// One word: its text without the punctuation around it, the marks before and after it, whether
+/// it starts a line, whether it follows the word before with no blank, and where it comes from
+/// (0 the message, k its k-th image).
 pub struct Word {
     core: str,
     lead: str,
     trail: str,
     line: bool,
     glued: bool,
+    source: u64,
 }
 
 /// Where each of the four tables starts in TITLE_TABLES, and its length in pairs.
@@ -97,9 +101,22 @@ priv fn blank(c: u32) -> bool {
     c == 9 || c == 10 || c == 13 || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
 }
 
-/// The message's first MAX_TOKENS words. A chunk between blanks loses the punctuation on its
-/// ends; a character of a solo script is a word of its own.
-pub fn words(text: str) -> Vec<Word> {
+/// The words the model reads: the message's first MAX_TOKENS (source 0), then those of the text
+/// of each image in turn (source 1, 2, ...), up to MAX_IMAGE_TOKENS in all.
+pub fn words(text: str, images: Vec<str>) -> Vec<Word> {
+    let out = tokens(text, MAX_TOKENS, 0)
+    let room = MAX_IMAGE_TOKENS
+    for k in 0..images.len() {
+        let ws = tokens(images[k], room, k + 1)
+        room -= ws.len()
+        for w in move ws { out.push(move w) }
+    }
+    out
+}
+
+/// Words of one text. A chunk between blanks loses the punctuation on its ends; a character of a
+/// solo script is a word of its own.
+priv fn tokens(text: str, limit: u64, source: u64) -> Vec<Word> {
     // Every character and the byte it starts at; the last offset is the end.
     let cs: Vec<u32> = []
     let at: Vec<u64> = []
@@ -115,7 +132,7 @@ pub fn words(text: str) -> Vec<Word> {
     let line = true
     let i: u64 = 0
     let n = cs.len()
-    while i < n && out.len() < MAX_TOKENS {
+    while i < n && out.len() < limit {
         if blank(cs[i]) {
             if cs[i] == 10 { line = true }
             i += 1
@@ -130,7 +147,7 @@ pub fn words(text: str) -> Vec<Word> {
         if a < z {
             let first = out.len()
             let k = a
-            while k < z && out.len() < MAX_TOKENS {
+            while k < z && out.len() < limit {
                 let e = k + 1
                 if !is_solo(cs[k]) { while e < z && !is_solo(cs[e]) { e += 1 } }
                 let pa = k
@@ -142,7 +159,7 @@ pub fn words(text: str) -> Vec<Word> {
                     let last = out.len() - 1
                     out[last].trail.push(text[at[k]..at[e]])
                 } else {
-                    out.push(Word { core: text[at[pa]..at[pz]].clone(), lead: text[at[k]..at[pa]].clone(), trail: text[at[pz]..at[e]].clone(), line: line && out.len() == first, glued: out.len() > first })
+                    out.push(Word { core: text[at[pa]..at[pz]].clone(), lead: text[at[k]..at[pa]].clone(), trail: text[at[pz]..at[e]].clone(), line: line && out.len() == first, glued: out.len() > first, source })
                 }
                 k = e
             }
@@ -196,12 +213,20 @@ priv fn punct(s: str, last: bool) -> u64 {
     mark(if last { last_char(s) } else { first_char(s) })
 }
 
-/// Each word's FEATURES rows of the feature table.
+/// Each word's FEATURES rows of the feature table; position and sentences count afresh in each
+/// source.
 priv fn features(ws: Vec<Word>) -> Vec<u64> {
     let out: Vec<u64> = []
     let sent: u64 = 0
-    for pos in 0..ws.len() {
-        let w = ws[pos]
+    let pos: u64 = 0
+    let source: u64 = 0
+    for i in 0..ws.len() {
+        let w = ws[i]
+        if w.source != source {
+            sent = 0
+            pos = 0
+            source = w.source
+        }
         let cs: Vec<u32> = []
         for c in w.core.chars() { cs.push(c.to_u64().to_u32()) }
         let low: Vec<u32> = []
@@ -237,10 +262,12 @@ priv fn features(ws: Vec<Word>) -> Vec<u64> {
         out.push(OFF_LINE + (if w.line { 1 } else { 0 }))
         out.push(OFF_SENT + std.num.min(sent, 3))
         out.push(OFF_GLUE + (if w.glued { 1 } else { 0 }))
+        out.push(OFF_SOURCE + (if w.source > 0 { 1 } else { 0 }))
         if !w.trail.is_empty() {
             let m = mark(last_char(w.trail))
             if m == 2 || m == 3 || m == 5 || m == 6 { sent += 1 }
         }
+        pos += 1
     }
     out
 }
@@ -345,7 +372,8 @@ pub fn scores(ws: Vec<Word>) -> Vec<f32> {
     out
 }
 
-/// The run of words costing at most MAX_COST whose scores add up highest, as (first, end).
+/// The run of words from one source costing at most MAX_COST whose scores add up highest, as
+/// (first, end).
 priv fn best_run(s: Vec<f32>, ws: Vec<Word>) -> (u64, u64) {
     let best: (u64, u64) = (0, 1)
     let top = s[0]
@@ -354,7 +382,7 @@ priv fn best_run(s: Vec<f32>, ws: Vec<Word>) -> (u64, u64) {
         let spent: u64 = 0
         for b in a..s.len() {
             spent += if is_solo(first_char(ws[b].core)) { 1 } else { 2 }
-            if spent > MAX_COST { break }
+            if spent > MAX_COST || ws[b].source != ws[a].source { break }
             sum += s[b]
             if sum > top {
                 top = sum
@@ -366,8 +394,12 @@ priv fn best_run(s: Vec<f32>, ws: Vec<Word>) -> (u64, u64) {
 }
 
 /// A title for a chat from its first message, or "" for a message with no words.
-pub fn of(text: str) -> str {
-    let ws = words(text)
+pub fn of(text: str) -> str { with_images(text, []) }
+
+/// A title for a chat from its first message and the text read off its images (by OCR, one
+/// string an image), or "" when there are no words.
+pub fn with_images(text: str, images: Vec<str>) -> str {
+    let ws = words(text, images)
     if ws.is_empty() { return "" }
     let (a, z) = best_run(scores(ws), ws)
     let s = ""

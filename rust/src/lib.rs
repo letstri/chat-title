@@ -4,6 +4,9 @@
 //! ```
 //! assert_eq!(chat_title::title("fix the build"), "Fix the build");
 //! assert_eq!(chat_title::title("  ...  "), "");
+//! // The text read off a screenshot (by OCR) can name a chat whose message says little.
+//! let name = chat_title::title_with_images("[Image #1]", &["Billing\nPayment failed\nYour card was declined."]);
+//! assert!(!name.is_empty());
 //! ```
 
 use std::collections::HashMap;
@@ -21,9 +24,11 @@ const OFF_TRAIL: u32 = 6234;
 const OFF_LINE: u32 = 6243;
 const OFF_SENT: u32 = 6245;
 const OFF_GLUE: u32 = 6249;
+const OFF_SOURCE: u32 = 6251;
 
-/// One word of a message: its text without the punctuation around it, the marks before and
-/// after it, whether it starts a line, and whether it follows the word before with no blank.
+/// One word: its text without the punctuation around it, the marks before and after it, whether
+/// it starts a line, whether it follows the word before with no blank, and where it comes from (0
+/// the message, k its k-th image).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word {
     pub core: String,
@@ -31,6 +36,7 @@ pub struct Word {
     pub trail: String,
     pub line: bool,
     pub glued: bool,
+    pub source: usize,
 }
 
 struct Scan {
@@ -47,6 +53,7 @@ struct Scan {
 struct Model {
     d: usize,
     max_tokens: usize,
+    max_image_tokens: usize,
     max_cost: u32,
     lower: HashMap<u32, u32>,
     upper: HashMap<u32, u32>,
@@ -70,10 +77,10 @@ fn sigmoid(x: f32) -> f32 {
 fn model() -> &'static Model {
     static MODEL: OnceLock<Model> = OnceLock::new();
     MODEL.get_or_init(|| {
-        assert!(&BIN[0..4] == b"CTTL" && u32_at(4) == 2, "chat-title: not a version 2 model");
-        let (d, layers, max_tokens, max_cost, n) = (u32_at(8) as usize, u32_at(12) as usize, u32_at(20) as usize, u32_at(24), u32_at(28) as usize);
-        let counts = [u32_at(32), u32_at(36), u32_at(40), u32_at(44)].map(|c| c as usize);
-        let mut at = 48;
+        assert!(&BIN[0..4] == b"CTTL" && u32_at(4) == 3, "chat-title: not a version 3 model");
+        let (d, layers, max_tokens, max_image_tokens, max_cost, n) = (u32_at(8) as usize, u32_at(12) as usize, u32_at(20) as usize, u32_at(24) as usize, u32_at(28), u32_at(32) as usize);
+        let counts = [u32_at(36), u32_at(40), u32_at(44), u32_at(48)].map(|c| c as usize);
+        let mut at = 52;
         let mut pairs = |k: usize| {
             let v: Vec<(u32, u32)> = (0..k).map(|i| (u32_at(at + 8 * i), u32_at(at + 8 * i + 4))).collect();
             at += 8 * k;
@@ -103,7 +110,7 @@ fn model() -> &'static Model {
             .collect();
         let out_w = it.next().unwrap();
         let out_b = it.next().unwrap()[0];
-        Model { d, max_tokens, max_cost, lower, upper, punct, solo, emb, scans, out_w, out_b }
+        Model { d, max_tokens, max_image_tokens, max_cost, lower, upper, punct, solo, emb, scans, out_w, out_b }
     })
 }
 
@@ -130,14 +137,26 @@ fn text(cs: &[char]) -> String {
     cs.iter().collect()
 }
 
-/// The words the model reads: the first 96, without the punctuation around them; a Han or kana
+/// The words the model reads: the message's first 96 (source 0), then up to 64 from the text of
+/// its images in turn (source 1, 2, ...), without the punctuation around them; a Han or kana
 /// character is a word of its own.
-pub fn words(message: &str) -> Vec<Word> {
+pub fn words(message: &str, images: &[&str]) -> Vec<Word> {
     let m = model();
+    let mut out = tokens(m, message, m.max_tokens, 0);
+    let mut room = m.max_image_tokens;
+    for (k, image) in images.iter().enumerate() {
+        let ws = tokens(m, image, room, k + 1);
+        room -= ws.len();
+        out.extend(ws);
+    }
+    out
+}
+
+fn tokens(m: &Model, message: &str, limit: usize, source: usize) -> Vec<Word> {
     let cs: Vec<char> = message.chars().collect();
     let code = |i: usize| cs[i] as u32;
     let (mut out, mut line, mut i): (Vec<Word>, bool, usize) = (Vec::new(), true, 0);
-    while i < cs.len() && out.len() < m.max_tokens {
+    while i < cs.len() && out.len() < limit {
         if blank(code(i)) {
             if code(i) == 10 { line = true; }
             i += 1;
@@ -151,7 +170,7 @@ pub fn words(message: &str) -> Vec<Word> {
         if a < z {
             let first = out.len();
             let mut k = a;
-            while k < z && out.len() < m.max_tokens {
+            while k < z && out.len() < limit {
                 let mut e = k + 1;
                 if !m.solo(code(k)) { while e < z && !m.solo(code(e)) { e += 1; } }
                 let (mut pa, mut pz) = (k, e);
@@ -162,7 +181,7 @@ pub fn words(message: &str) -> Vec<Word> {
                     out.last_mut().unwrap().trail.push_str(&text(&cs[k..e]));
                 } else {
                     let glued = out.len() > first;
-                    out.push(Word { core: text(&cs[pa..pz]), lead: text(&cs[k..pa]), trail: text(&cs[pz..e]), line: line && !glued, glued });
+                    out.push(Word { core: text(&cs[pa..pz]), lead: text(&cs[k..pa]), trail: text(&cs[pz..e]), line: line && !glued, glued, source });
                 }
                 k = e;
             }
@@ -201,12 +220,12 @@ fn punct(s: &str, last: bool) -> u32 {
     c.map_or(0, mark)
 }
 
-/// Each word's eleven rows of the feature table.
-fn features(m: &Model, ws: &[Word]) -> Vec<[u32; 11]> {
-    let mut sent = 0;
+/// Each word's twelve rows of the feature table; position and sentences count afresh in each source.
+fn features(m: &Model, ws: &[Word]) -> Vec<[u32; 12]> {
+    let (mut sent, mut pos, mut source) = (0, 0, 0);
     ws.iter()
-        .enumerate()
-        .map(|(pos, w)| {
+        .map(|w| {
+            if w.source != source { (sent, pos, source) = (0, 0, w.source); }
             let cps: Vec<u32> = w.core.chars().map(|c| c as u32).collect();
             let low: Vec<u32> = cps.iter().map(|c| *m.lower.get(c).unwrap_or(c)).collect();
             let n = cps.len();
@@ -229,8 +248,10 @@ fn features(m: &Model, ws: &[Word]) -> Vec<[u32; 11]> {
                 OFF_LINE + w.line as u32,
                 OFF_SENT + sent.min(3),
                 OFF_GLUE + w.glued as u32,
+                OFF_SOURCE + (w.source > 0) as u32,
             ];
             if matches!(w.trail.chars().last().map(mark), Some(2 | 3 | 5 | 6)) { sent += 1; }
+            pos += 1;
             row
         })
         .collect()
@@ -274,15 +295,21 @@ fn run(m: &Model, ws: &[Word]) -> Vec<f32> {
     (0..n).map(|t| dot(&m.out_w, &x[t * d..t * d + d]) + m.out_b).collect()
 }
 
-/// How likely the title keeps each word of [`words`], as a logit.
-pub fn scores(message: &str) -> Vec<f32> {
-    run(model(), &words(message))
+/// How likely the title keeps each of [`words`], as a logit.
+pub fn scores(message: &str, images: &[&str]) -> Vec<f32> {
+    run(model(), &words(message, images))
 }
 
 /// A title for a chat from its first message, or `""` for a message with no words.
 pub fn title(message: &str) -> String {
+    title_with_images(message, &[])
+}
+
+/// A title for a chat from its first message and the text read off its images (by OCR, one
+/// string an image), or `""` when there are no words.
+pub fn title_with_images(message: &str, images: &[&str]) -> String {
     let m = model();
-    let ws = words(message);
+    let ws = words(message, images);
     if ws.is_empty() { return String::new(); }
     let s = run(m, &ws);
     // The run of words costing at most max_cost (2 a spaced word, 1 a solo character) that scores highest.
@@ -291,7 +318,7 @@ pub fn title(message: &str) -> String {
         let (mut sum, mut spent) = (0f32, 0);
         for b in a..s.len() {
             spent += if m.solo(ws[b].core.chars().next().unwrap() as u32) { 1 } else { 2 };
-            if spent > m.max_cost { break; }
+            if spent > m.max_cost || ws[b].source != ws[a].source { break; }
             sum += s[b];
             if sum > top { top = sum; best = (a, b + 1); }
         }

@@ -7,6 +7,8 @@ import bisect
 import struct
 
 MAX_TOKENS = 96
+# Words read from the text of a message's images (what OCR reads off them), after its own.
+MAX_IMAGE_TOKENS = 64
 # A title is the best run of words costing at most MAX_COST: a word written with spaces costs 2,
 # a character of a script written without them (a Han character, a kana) costs 1.
 MAX_COST = 12
@@ -29,8 +31,9 @@ OFF_TRAIL = OFF_LEAD + 9
 OFF_LINE = OFF_TRAIL + 9
 OFF_SENT = OFF_LINE + 2
 OFF_GLUE = OFF_SENT + 4
-ROWS = OFF_GLUE + 2
-FEATURES = 11
+OFF_SOURCE = OFF_GLUE + 2
+ROWS = OFF_SOURCE + 2
+FEATURES = 12
 
 
 class Tables:
@@ -95,14 +98,27 @@ def unpack_tables(blob, at):
     return Tables(dict(parts[0]), dict(parts[1]), [list(r) for r in parts[2]], [list(r) for r in parts[3]]), at
 
 
-def tokens(text, t):
-    """Words: (core, lead, trail, line, glued). A chunk between blanks loses the punctuation on its
-    ends; a character of a solo script is a word of its own; a word is glued when no blank comes
-    before it."""
+def words(text, images, t):
+    """The words the model reads: (core, lead, trail, line, glued, source). The message's first
+    MAX_TOKENS come first (source 0), then those of each image's text in turn (source 1, 2, ...)
+    up to MAX_IMAGE_TOKENS in all."""
+    out = [w + (0,) for w in tokens(text, t, MAX_TOKENS)]
+    room = MAX_IMAGE_TOKENS
+    for k, image in enumerate(images or []):
+        ws = tokens(image, t, room)
+        out += [w + (k + 1,) for w in ws]
+        room -= len(ws)
+    return out
+
+
+def tokens(text, t, limit=MAX_TOKENS):
+    """Words of one text: (core, lead, trail, line, glued). A chunk between blanks loses the
+    punctuation on its ends; a character of a solo script is a word of its own; a word is glued
+    when no blank comes before it."""
     out, line = [], True
     cs = [ord(c) for c in text]
     i, n = 0, len(cs)
-    while i < n and len(out) < MAX_TOKENS:
+    while i < n and len(out) < limit:
         if cs[i] in BLANKS:
             if cs[i] == 10: line = True
             i += 1
@@ -115,7 +131,7 @@ def tokens(text, t):
         if a < z:
             first = len(out)
             k = a
-            while k < z and len(out) < MAX_TOKENS:
+            while k < z and len(out) < limit:
                 if t.is_solo(cs[k]):
                     e = k + 1
                 else:
@@ -160,10 +176,12 @@ def punct(s, last):
     return MARKS.get(ord(s[-1] if last else s[0]), 8)
 
 
-def features(text, t):
-    """FEATURES rows of the table for each word."""
-    rows, sent = [], 0
-    for pos, (core, lead, trail, nl, glued) in enumerate(tokens(text, t)):
+def features(ws, t):
+    """FEATURES rows of the table for each of words(); position and sentences count afresh in
+    each source."""
+    rows, sent, pos, source = [], 0, 0, 0
+    for core, lead, trail, nl, glued, src in ws:
+        if src != source: sent, pos, source = 0, 0, src
         cps = [ord(c) for c in core]
         low = [t.lower.get(c, c) for c in cps]
         shape = 0
@@ -185,8 +203,10 @@ def features(text, t):
             OFF_LINE + (1 if nl else 0),
             OFF_SENT + min(sent, 3),
             OFF_GLUE + (1 if glued else 0),
+            OFF_SOURCE + (1 if src else 0),
         ])
         if trail and MARKS.get(ord(trail[-1]), 0) in (2, 3, 5, 6): sent += 1
+        pos += 1
     return rows
 
 
@@ -195,14 +215,14 @@ def cost(word, t):
 
 
 def best_run(scores, words, t):
-    """(start, end) of the run of words costing at most MAX_COST whose scores add up highest; the
-    first word alone to begin with, replaced only by a strictly higher sum."""
+    """(start, end) of the run of words from one source costing at most MAX_COST whose scores add
+    up highest; the first word alone to begin with, replaced only by a strictly higher sum."""
     best, top = (0, 1), scores[0]
     for a in range(len(scores)):
         total, spent = 0.0, 0
         for b in range(a, len(scores)):
             spent += cost(words[b], t)
-            if spent > MAX_COST: break
+            if spent > MAX_COST or words[b][5] != words[a][5]: break
             total += scores[b]
             if total > top: top, best = total, (a, b + 1)
     return best

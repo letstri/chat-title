@@ -3,7 +3,7 @@ import math
 import struct
 from importlib import resources
 
-from .features import best_run, features, render, tokens, unpack_tables
+from .features import best_run, features, render, unpack_tables, words as _words
 
 __all__ = ["title", "scores", "words"]
 
@@ -15,10 +15,10 @@ def _load():
     global _model
     if _model is None:
         blob = resources.files(__package__).joinpath("title.bin").read_bytes()
-        magic, version, d, layers, rows, max_tokens, max_cost, n = struct.unpack_from("<4s7I", blob)
-        if magic != b"CTTL" or version != 2:
-            raise ValueError("chat-title: not a version 2 model")
-        tables, at = unpack_tables(blob, 32)
+        magic, version, d, layers, rows, max_tokens, max_image_tokens, max_cost, n = struct.unpack_from("<4s8I", blob)
+        if magic != b"CTTL" or version != 3:
+            raise ValueError("chat-title: not a version 3 model")
+        tables, at = unpack_tables(blob, 36)
         heads, at, tensors = at, at + 8 * n, []
         for i in range(n):
             length, scale = struct.unpack_from("<If", blob, heads + 8 * i)
@@ -45,15 +45,16 @@ def _dot(w, x):
     return sum(a * b for a, b in zip(w, x))
 
 
-def words(text):
-    """The words the model reads: (core, lead, trail, starts a line, glued to the one before)."""
-    return tokens(text, _load()[5])
+def words(text, images=()):
+    """The words the model reads: (core, lead, trail, starts a line, glued to the one before,
+    source), where source is 0 for the message and k for its k-th image."""
+    return _words(text, list(images), _load()[5])
 
 
-def scores(text):
-    """How likely the title keeps each word of words(text), as a logit."""
+def scores(text, images=()):
+    """How likely the title keeps each of words(text, images), as a logit."""
     d, emb, scans, out_w, out_b, tables = _load()
-    x = [[math.tanh(sum(col)) for col in zip(*(emb[r] for r in row))] for row in features(text, tables)]
+    x = [[math.tanh(sum(col)) for col in zip(*(emb[r] for r in row))] for row in features(words(text, images), tables)]
     n = len(x)
     for in_w, in_b, back_w, back_b, a_f, a_b, mix_w, mix_b in scans:
         u_f = [[math.tanh(_dot(w, xt) + b) for w, b in zip(in_w, in_b)] for xt in x]
@@ -71,10 +72,11 @@ def scores(text):
     return [_dot(out_w, xt) + out_b for xt in x]
 
 
-def title(text):
-    """A title for a chat from its first message, or "" for a message with no words."""
+def title(text, images=()):
+    """A title for a chat from its first message and the text read off its images (by OCR, one
+    string an image), or "" when there are no words."""
     tables = _load()[5]
-    ws = tokens(text, tables)
+    ws = words(text, images)
     if not ws:
         return ""
-    return render(ws, *best_run(scores(text), ws, tables), tables)
+    return render(ws, *best_run(scores(text, images), ws, tables), tables)

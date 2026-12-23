@@ -5,14 +5,16 @@
 
 DATA_DIR holds teacher rows ({"text", "title"}, from label.py): real*.jsonl from corpus.py, of
 which a sixth is held out as the test set; synthl*.jsonl from synth.py and synth_like.py; and
-lang*.jsonl from synth_lang.py (with "lang"), of which a sixth of each language is held out.
+lang*.jsonl from synth_lang.py (with "lang"), of which a sixth of each language is held out;
+image_real*.jsonl (real messages with the OCR text of their screenshots, in "images"), of which
+a quarter is held out, and image_synth*.jsonl from synth_images.py.
 The export writes model/title.bin (SPEC.md), model/fixtures.json (what the int8 model titles a
 few messages, which every runtime's tests check), and the copies the runtimes ship.
 """
 import base64, collections, glob, json, os, random, struct, sys
 import torch, torch.nn as nn
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python", "chat_title"))
-from features import tokens, features, render, best_run, build_tables, pack_tables, ROWS, FEATURES, MAX_TOKENS, MAX_COST
+from features import tokens, words, features, render, best_run, build_tables, pack_tables, ROWS, FEATURES, MAX_TOKENS, MAX_IMAGE_TOKENS, MAX_COST
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 T = build_tables()
@@ -24,16 +26,18 @@ def fold(s):
     return ''.join(chr(T.lower.get(ord(c), ord(c))) for c in s)
 
 
-def align(text, title):
-    """Which words of `text` the teacher's title copied, in order, or None if it did not copy them."""
-    toks = [fold(w[0]) for w in tokens(text, T)]
-    keep, at = [0] * len(toks), 0
-    for w in tokens(title, T):
-        w = fold(w[0])
-        while at < len(toks) and toks[at] != w: at += 1
-        if at == len(toks): return None
-        keep[at] = 1; at += 1
-    return keep if any(keep) else None
+def align(ws, title):
+    """Which of the words `ws` the teacher's title copied, in order and from one source (the
+    message first, then each image), or None if it did not copy them."""
+    want = [fold(w[0]) for w in tokens(title, T)]
+    for source in sorted({w[5] for w in ws}):
+        keep, at, ok = [0] * len(ws), 0, bool(want)
+        for w in want:
+            while at < len(ws) and (ws[at][5] != source or fold(ws[at][0]) != w): at += 1
+            if at == len(ws): ok = False; break
+            keep[at] = 1; at += 1
+        if ok: return keep
+    return None
 
 
 class Scan(nn.Module):
@@ -102,7 +106,7 @@ def evaluate(model, rows):
 
 
 def load(paths):
-    """(features, kept, text, title, words, lang) for every row whose title the words can make."""
+    """(features, kept, text, title, words, lang, images) for every row whose title the words can make."""
     rows, dropped = [], 0
     for p in paths:
         for line in open(p):
@@ -110,9 +114,10 @@ def load(paths):
             if not isinstance(d.get('title'), str) or not isinstance(d.get('text'), str): continue
             # Final prefixes later messages with its meter line; first messages never have one.
             if d['text'].startswith('[meter]'): d['text'] = d['text'].split('\n', 1)[-1]
-            k = align(d['text'], d['title'])
+            ws = words(d['text'], d.get('images', []), T)
+            k = align(ws, d['title'])
             if k is None: dropped += 1; continue
-            rows.append((features(d['text'], T), k, d['text'], d['title'], tokens(d['text'], T), d.get('lang', '')))
+            rows.append((features(ws, T), k, d['text'], d['title'], ws, d.get('lang', ''), d.get('images', [])))
     return rows, dropped
 
 
@@ -121,13 +126,17 @@ def main():
     real, dr = load(sorted(glob.glob(f'{data}/real*.jsonl')))
     synth, ds = load(sorted(glob.glob(f'{data}/synthl*.jsonl')))
     langs, dl = load(sorted(glob.glob(f'{data}/lang*.jsonl')))
-    print(f'real {len(real)} (+{dr} not copied), synthetic {len(synth)} (+{ds}), other languages {len(langs)} (+{dl})')
-    random.shuffle(real); random.shuffle(langs)
+    shots, dsh = load(sorted(glob.glob(f'{data}/image_real*.jsonl')))
+    fake_shots, dfs = load(sorted(glob.glob(f'{data}/image_synth*.jsonl')))
+    print(f'real {len(real)} (+{dr} not copied), synthetic {len(synth)} (+{ds}), other languages {len(langs)} (+{dl}), '
+          f'with images: real {len(shots)} (+{dsh}), synthetic {len(fake_shots)} (+{dfs})')
+    random.shuffle(real); random.shuffle(langs); random.shuffle(shots)
+    shot_test = shots[:len(shots) // 4]
     by_lang = collections.defaultdict(list)
     for r in langs: by_lang[r[5]].append(r)
     test = real[:len(real) // 6]
     lang_test = {l: rs[:len(rs) // 6] for l, rs in by_lang.items()}
-    train = real[len(real) // 6:] + synth + [r for l, rs in by_lang.items() for r in rs[len(rs) // 6:]]
+    train = real[len(real) // 6:] + synth + [r for l, rs in by_lang.items() for r in rs[len(rs) // 6:]] + shots[len(shots) // 4:] * 3 + fake_shots
     model = Model(); opt = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=1e-4)
     epochs = 8
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, 3e-3, total_steps=epochs * ((len(train) + 63) // 64))
@@ -143,13 +152,14 @@ def main():
             loss = (lossf(model(idx, m), y) * m).sum() / m.sum()
             opt.zero_grad(); loss.backward(); opt.step(); sched.step()
         if ep % 5 == 4 or ep == epochs - 1:
-            print(f'epoch {ep + 1} loss {loss.item():.3f} real test {evaluate(model, test)} languages test {evaluate(model, all_lang_test)}')
+            print(f'epoch {ep + 1} loss {loss.item():.3f} real test {evaluate(model, test)} languages test {evaluate(model, all_lang_test)} images test {evaluate(model, shot_test)}')
     quantize(model)
-    print(f'int8: real test f1/exact {evaluate(model, test)}, languages {evaluate(model, all_lang_test)}')
+    print(f'int8: real test f1/exact {evaluate(model, test)}, languages {evaluate(model, all_lang_test)}, with images {evaluate(model, shot_test)}')
+    print(f'  with images, title from an image: {sum(any(k and w[5] for k, w in zip(r[1], r[4])) for r in shot_test)} of {len(shot_test)} (teacher)')
     for l in sorted(lang_test): print(f'  {l:24} {evaluate(model, lang_test[l])} of {len(lang_test[l])}')
     model.eval()
     with torch.no_grad():
-        for r in test[:10] + [rs[0] for rs in lang_test.values() if rs][:30]:
+        for r in test[:10] + [rs[0] for rs in lang_test.values() if rs][:30] + shot_test[:20]:
             k = pick(model(*batch([(r[0], r[1])])[::2])[0].tolist(), r[4])
             a = k.index(1); b = a + sum(k)
             print(f'{render(r[4], a, b, T)!r:45} teacher {r[3]!r:40} <- {r[2][:60]!r}')
@@ -184,7 +194,7 @@ def export(model):
         t = sd[n].float().flatten(); sc = scale(t)
         q.append(torch.round(t / sc).clamp(-127, 127).to(torch.int8).numpy()); scales.append(sc)
     tables = pack_tables(T)
-    head = struct.pack('<4s7I', b'CTTL', 2, D, LAYERS, ROWS, MAX_TOKENS, MAX_COST, len(NAMES)) + tables
+    head = struct.pack('<4s8I', b'CTTL', 3, D, LAYERS, ROWS, MAX_TOKENS, MAX_IMAGE_TOKENS, MAX_COST, len(NAMES)) + tables
     head += b''.join(struct.pack('<If', len(t), sc) for t, sc in zip(q, scales))
     blob = head + b''.join(t.tobytes() for t in q)
     os.makedirs(f'{ROOT}/model', exist_ok=True)
@@ -196,12 +206,12 @@ def export(model):
         f.write('// Generated by train/title.py from model/title.bin. Do not edit.\n')
         f.write(f'export default "{base64.b64encode(blob).decode()}";\n')
     flat = [int(x) for t in q for x in t.tolist()]
-    words = list(struct.unpack(f'<{len(tables) // 4}I', tables))
+    table_words = list(struct.unpack(f'<{len(tables) // 4}I', tables))
     with open(f'{ROOT}/weights.blood', 'w') as f:
         f.write('namespace chat_title\n\n// Generated by train/title.py from model/title.bin. Do not edit.\n\n')
         f.write('/// The Unicode tables as title.bin stores them: four counts, then lower pairs, upper pairs,\n/// punctuation ranges and solo ranges, two words each.\n')
-        f.write(f'pub const TITLE_TABLES: [u32; {len(words)}] = [')
-        for i in range(0, len(words), 16): f.write('\n    ' + ', '.join(map(str, words[i:i + 16])) + ',')
+        f.write(f'pub const TITLE_TABLES: [u32; {len(table_words)}] = [')
+        for i in range(0, len(table_words), 16): f.write('\n    ' + ', '.join(map(str, table_words[i:i + 16])) + ',')
         f.write('\n]\n\n/// One scale per tensor.\n')
         f.write(f'pub const TITLE_SCALES: [f32; {len(scales)}] = [{", ".join(repr(float(x)) for x in scales)}]\n\n')
         f.write('/// The tensors as int8, in the order title.blood reads them.\n')
@@ -211,20 +221,25 @@ def export(model):
     print('wrote model/title.bin', len(blob), 'bytes,', len(flat), 'weights')
     cases = []
     with torch.no_grad():
-        for text in PARITY:
-            ws = tokens(text, T)
-            sc = model(*batch([(features(text, T), [0] * len(ws))])[::2])[0].tolist() if ws else []
-            cases.append({'text': text, 'title': render(ws, *best_run(sc, ws, T), T) if ws else '', 'scores': [round(x, 4) for x in sc]})
+        for case in PARITY:
+            text, images = case if isinstance(case, tuple) else (case, [])
+            ws = words(text, images, T)
+            sc = model(*batch([(features(ws, T), [0] * len(ws))])[::2])[0].tolist() if ws else []
+            cases.append({'text': text, 'images': images, 'title': render(ws, *best_run(sc, ws, T), T) if ws else '', 'scores': [round(x, 4) for x in sc]})
             if ws and margin(sc, ws) < 0.05: print('warning: a near tie in', repr(text))
     json.dump(cases, open(f'{ROOT}/model/fixtures.json', 'w'), ensure_ascii=False, indent=1)
     with open(f'{ROOT}/title_tests.blood', 'w') as f:
         f.write('namespace chat_title\n\n// Generated by train/title.py from model/fixtures.json: what the int8 model in PyTorch\n// titles these messages, so the Blood inference is checked against it.\n\ntest "the title model matches its training" {\n')
-        for c in cases: f.write(f'    assert of({json.dumps(c["text"], ensure_ascii=False)}) == {json.dumps(c["title"], ensure_ascii=False)}\n')
+        for c in cases: f.write(f'    assert with_images({json.dumps(c["text"], ensure_ascii=False)}, {blood_list(c["images"])}) == {json.dumps(c["title"], ensure_ascii=False)}\n')
         f.write('}\n\ntest "the title model scores words as in training" {\n')
         for c in cases:
             if not c['scores']: continue
-            f.write(f'    near(scores(words({json.dumps(c["text"], ensure_ascii=False)})), [{", ".join(repr(float(x)) for x in c["scores"])}])\n')
+            f.write(f'    near(scores(words({json.dumps(c["text"], ensure_ascii=False)}, {blood_list(c["images"])})), [{", ".join(repr(float(x)) for x in c["scores"])}])\n')
         f.write('}\n\npriv fn near(got: Vec<f32>, want: [f32]) {\n    assert got.len() == want.len()\n    for i in 0..got.len() { assert std.f32.abs(got[i] - want[i]) < 0.002 }\n}\n')
+
+
+def blood_list(xs):
+    return '[' + ', '.join(json.dumps(x, ensure_ascii=False) for x in xs) + ']'
 
 
 def margin(s, words):
@@ -234,7 +249,7 @@ def margin(s, words):
         spent = total = 0
         for b in range(a, len(s)):
             spent += 1 if T.is_solo(ord(words[b][0][0])) else 2
-            if spent > MAX_COST: break
+            if spent > MAX_COST or words[b][5] != words[a][5]: break
             total += s[b]; runs.append(total)
     runs.sort(reverse=True)
     return runs[0] - runs[1] if len(runs) > 1 else 1.0
@@ -261,6 +276,11 @@ PARITY = [
     'लॉगिन पेज पर बटन काम नहीं कर रहा है, इसे ठीक करो',
     'แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้',
     'Γιατί αποτυγχάνει το deploy στο staging;',
+    ('[Image #1]', ['localhost:3000\nUnhandled Runtime Error\nTypeError: Cannot read properties of undefined (reading \'map\')\nsrc/components/OrderList.tsx (24:18)\nCall Stack\nOrderList']),
+    ('[Image #1] що це?', ['Settings\nAccount\nBilling\nPayment failed\nYour card was declined. Update your payment method to keep your plan.\nUpdate card\nCancel']),
+    ('[Image #1] поправ відступи на цій сторінці', ['Profile\nEdit profile\nName\nEmail\nSave changes']),
+    ('', ['$ npm run build\n> vite build\nerror during build:\nRollupError: Could not resolve "./utils/date" from "src/pages/Report.tsx"']),
+    ('[Image #1] [Image #2]', ['ログイン\nメールアドレス\nパスワード\nログインできません。もう一度お試しください。', 'Console\n401 Unauthorized POST /api/session']),
 ]
 
 

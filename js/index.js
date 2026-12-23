@@ -4,7 +4,7 @@ import weights from "./weights.js";
 const STRIP = new Set(Array.from('.,:;!?()[]{}"\'«»“”‘’*`<>', (c) => c.codePointAt(0)));
 const BLANKS = new Set([9, 10, 13, 32, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a]);
 const MARKS = new Map(Object.entries({ ",": 1, "，": 1, "、": 1, "،": 1, ".": 2, "。": 2, "।": 2, "۔": 2, "｡": 2, ":": 3, "：": 3, ";": 4, "；": 4, "؛": 4, "?": 5, "？": 5, "؟": 5, "!": 6, "！": 6, ")": 7, "）": 7 }).map(([k, v]) => [k.codePointAt(0), v]));
-const OFF = { pre: 4096, suf: 5120, shape: 6144, len: 6208, pos: 6215, lead: 6225, trail: 6234, line: 6243, sent: 6245, glue: 6249 };
+const OFF = { pre: 4096, suf: 5120, shape: 6144, len: 6208, pos: 6215, lead: 6225, trail: 6234, line: 6243, sent: 6245, glue: 6249, source: 6251 };
 
 let model = null;
 
@@ -14,11 +14,11 @@ function load() {
   const bin = typeof atob === "function" ? Uint8Array.from(atob(weights), (c) => c.charCodeAt(0)) : new Uint8Array(Buffer.from(weights, "base64"));
   const v = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
   const u32 = (at) => v.getUint32(at, true);
-  if (String.fromCharCode(...bin.subarray(0, 4)) !== "CTTL" || u32(4) !== 2) throw new Error("chat-title: not a version 2 model");
-  const [D, layers, , maxTokens, maxCost, n] = [8, 12, 16, 20, 24, 28].map(u32);
-  let at = 48;
+  if (String.fromCharCode(...bin.subarray(0, 4)) !== "CTTL" || u32(4) !== 3) throw new Error("chat-title: not a version 3 model");
+  const [D, layers, , maxTokens, maxImageTokens, maxCost, n] = [8, 12, 16, 20, 24, 28, 32].map(u32);
+  let at = 52;
   const pairs = (k) => { const out = []; for (let i = 0; i < k; i++, at += 8) out.push([u32(at), u32(at + 4)]); return out; };
-  const counts = [32, 36, 40, 44].map(u32);
+  const counts = [36, 40, 44, 48].map(u32);
   const lower = new Map(pairs(counts[0]));
   const upper = new Map(pairs(counts[1]));
   const punct = pairs(counts[2]);
@@ -39,7 +39,7 @@ function load() {
   const emb = take();
   const scans = [];
   for (let l = 0; l < layers; l++) scans.push({ inW: take(), inB: take(), backW: take(), backB: take(), decF: take(), decB: take(), mixW: take(), mixB: take() });
-  model = { D, maxTokens, maxCost, lower, upper, punct, solo, emb, scans, outW: take(), outB: take() };
+  model = { D, maxTokens, maxImageTokens, maxCost, lower, upper, punct, solo, emb, scans, outW: take(), outB: take() };
   return model;
 }
 
@@ -59,16 +59,31 @@ const stripped = (m, c) => STRIP.has(c) || (c > 127 && within(m.punct, c));
 const fromCps = (cs, a, b) => String.fromCodePoint(...cs.slice(a, b));
 
 /**
- * The words the model reads. A chunk between blanks loses the punctuation on its ends; a character
- * of a script written without spaces is a word of its own; a word is glued when no blank comes before it.
+ * The words the model reads: the message's first ones (source 0), then those of each image's text
+ * in turn (source 1, 2, ...), up to maxImageTokens in all.
  */
-export function words(text) {
+export function words(text, images = []) {
   const m = load();
+  const out = tokens(m, text, m.maxTokens).map((w) => ({ ...w, source: 0 }));
+  let room = m.maxImageTokens;
+  images.forEach((image, k) => {
+    const ws = tokens(m, image, room);
+    room -= ws.length;
+    for (const w of ws) out.push({ ...w, source: k + 1 });
+  });
+  return out;
+}
+
+/**
+ * Words of one text. A chunk between blanks loses the punctuation on its ends; a character of a
+ * script written without spaces is a word of its own; a word is glued when no blank comes before it.
+ */
+function tokens(m, text, limit) {
   const cs = Array.from(text, (c) => c.codePointAt(0));
   const out = [];
   let line = true;
   let i = 0;
-  while (i < cs.length && out.length < m.maxTokens) {
+  while (i < cs.length && out.length < limit) {
     if (BLANKS.has(cs[i])) {
       if (cs[i] === 10) line = true;
       i++;
@@ -82,7 +97,7 @@ export function words(text) {
     if (a < z) {
       const first = out.length;
       let k = a;
-      while (k < z && out.length < m.maxTokens) {
+      while (k < z && out.length < limit) {
         let e = k + 1;
         if (!within(m.solo, cs[k])) while (e < z && !within(m.solo, cs[e])) e++;
         let pa = k, pz = e;
@@ -111,10 +126,11 @@ const bucket = (x, edges) => { const i = edges.findIndex((e) => x < e); return i
 const lastCp = (s) => { const cs = Array.from(s); return cs[cs.length - 1].codePointAt(0); };
 const punct = (s, last) => (s ? MARKS.get(last ? lastCp(s) : s.codePointAt(0)) ?? 8 : 0);
 
-/** Each word's eleven rows of the feature table. */
+/** Each word's twelve rows of the feature table; position and sentences count afresh in each source. */
 function features(m, ws) {
-  let sent = 0;
-  return ws.map((w, pos) => {
+  let sent = 0, pos = 0, source = 0;
+  return ws.map((w) => {
+    if (w.source !== source) { sent = 0; pos = 0; source = w.source; }
     const cps = Array.from(w.core, (c) => c.codePointAt(0));
     const low = cps.map((c) => m.lower.get(c) ?? c);
     let shape = 0;
@@ -136,8 +152,10 @@ function features(m, ws) {
       OFF.line + (w.line ? 1 : 0),
       OFF.sent + Math.min(sent, 3),
       OFF.glue + (w.glued ? 1 : 0),
+      OFF.source + (w.source ? 1 : 0),
     ];
     if (w.trail && [2, 3, 5, 6].includes(MARKS.get(lastCp(w.trail)))) sent++;
+    pos++;
     return row;
   });
 }
@@ -189,25 +207,27 @@ function run(m, ws) {
   return out;
 }
 
-/** How likely the title keeps each word of `words(text)`, as a logit. */
-export function scores(text) {
-  const m = load();
-  return run(m, words(text));
+/** How likely the title keeps each of `words(text, images)`, as a logit. */
+export function scores(text, images = []) {
+  return run(load(), words(text, images));
 }
 
-/** A title for a chat from its first message, or "" for a message with no words. */
-export function title(text) {
+/**
+ * A title for a chat from its first message and the text read off its images (by OCR, one string
+ * an image), or "" when there are no words.
+ */
+export function title(text, images = []) {
   const m = load();
-  const ws = words(text);
+  const ws = words(text, images);
   if (!ws.length) return "";
   const s = run(m, ws);
-  // The run of words costing at most maxCost (2 a spaced word, 1 a solo character) that scores highest.
+  // The run of words from one source costing at most maxCost (2 a spaced word, 1 a solo character) that scores highest.
   let best = [0, 1], top = s[0];
   for (let a = 0; a < s.length; a++) {
     let sum = 0, spent = 0;
     for (let b = a; b < s.length; b++) {
       spent += within(m.solo, ws[b].core.codePointAt(0)) ? 1 : 2;
-      if (spent > m.maxCost) break;
+      if (spent > m.maxCost || ws[b].source !== ws[a].source) break;
       sum += s[b];
       if (sum > top) { top = sum; best = [a, b + 1]; }
     }

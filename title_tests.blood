@@ -4,48 +4,58 @@ namespace chat_title
 // titles these messages, so the Blood inference is checked against it.
 
 test "the title model matches its training" {
-    assert of("fix the build") == "Fix the build"
-    assert of("додай темну тему в налаштування і збережи вибір користувача") == "Додай темну тему в налаштування і"
-    assert of("Add a Settings page to this app: a nav link, a page with a theme choice and a save button.") == "Add a Settings page to"
-    assert of("[Image #1] кнопка зберегти не працює на мобільному, пофікси") == "Кнопка зберегти не працює на мобільному"
-    assert of("You are a subagent spawned by another session. Review GitHub PR #42 of this repository and report blockers.") == "Review GitHub PR #42 of this"
-    assert of("чому не відкривається модалка після логіну? глянь LoginForm.tsx") == "Чому не відкривається модалка після логіну"
-    assert of("Can you explain how the server replays chats to the window?") == "Server replays chats to the window"
-    assert of("перенеси логіку оплати в окремий сервіс billing") == "Перенеси логіку оплати в окремий сервіс"
-    assert of("Migrate the users table to add an archived_at column, nullable, and update the ORM model.") == "Table to add an archived_at column"
-    assert of("hi") == "Hi"
-    assert of("  ...  ") == ""
-    assert of("登录页面在手机上显示不正常，帮我修复一下CSS") == "手机上显示不正常"
-    assert of("ログイン画面でボタンが反応しないので直してください") == "ログイン画面でボタンが"
-    assert of("로그인 페이지에서 버튼이 작동하지 않아요, 고쳐주세요") == "페이지에서 버튼이 작동하지 않아요"
-    assert of("Bitte füge einen Dark Mode zu den Einstellungen hinzu") == "Dark Mode zu den Einstellungen hinzu"
-    assert of("Corrige el error de validación en el formulario de registro") == "Corrige el error de validación en"
-    assert of("أضف وضعًا داكنًا إلى صفحة الإعدادات") == "أضف وضعًا داكنًا إلى صفحة الإعدادات"
-    assert of("लॉगिन पेज पर बटन काम नहीं कर रहा है, इसे ठीक करो") == "पेज पर बटन काम नहीं कर"
-    assert of("แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้") == "แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้"
-    assert of("Γιατί αποτυγχάνει το deploy στο staging;") == "Αποτυγχάνει το deploy στο staging"
+    assert with_images("fix the build", []) == "Fix the build"
+    assert with_images("додай темну тему в налаштування і збережи вибір користувача", []) == "В налаштування і збережи вибір користувача"
+    assert with_images("Add a Settings page to this app: a nav link, a page with a theme choice and a save button.", []) == "A Settings page"
+    assert with_images("[Image #1] кнопка зберегти не працює на мобільному, пофікси", []) == "Image #1 кнопка зберегти"
+    assert with_images("You are a subagent spawned by another session. Review GitHub PR #42 of this repository and report blockers.", []) == "A subagent spawned"
+    assert with_images("чому не відкривається модалка після логіну? глянь LoginForm.tsx", []) == "Чому не відкривається модалка"
+    assert with_images("Can you explain how the server replays chats to the window?", []) == "Replays chats to the window"
+    assert with_images("перенеси логіку оплати в окремий сервіс billing", []) == "Перенеси логіку оплати в"
+    assert with_images("Migrate the users table to add an archived_at column, nullable, and update the ORM model.", []) == "The users"
+    assert with_images("hi", []) == "Hi"
+    assert with_images("  ...  ", []) == ""
+    assert with_images("登录页面在手机上显示不正常，帮我修复一下CSS", []) == "登录页面在手机上显示不正"
+    assert with_images("ログイン画面でボタンが反応しないので直してください", []) == "反応しないので直してくだ"
+    assert with_images("로그인 페이지에서 버튼이 작동하지 않아요, 고쳐주세요", []) == "페이지에서"
+    assert with_images("Bitte füge einen Dark Mode zu den Einstellungen hinzu", []) == "Bitte füge einen Dark"
+    assert with_images("Corrige el error de validación en el formulario de registro", []) == "Corrige el error"
+    assert with_images("أضف وضعًا داكنًا إلى صفحة الإعدادات", []) == "أضف وضعًا داكنًا إلى"
+    assert with_images("लॉगिन पेज पर बटन काम नहीं कर रहा है, इसे ठीक करो", []) == "लॉगिन"
+    assert with_images("แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้", []) == "แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้"
+    assert with_images("Γιατί αποτυγχάνει το deploy στο staging;", []) == "Γιατί αποτυγχάνει"
+    assert with_images("[Image #1]", ["localhost:3000\nUnhandled Runtime Error\nTypeError: Cannot read properties of undefined (reading 'map')\nsrc/components/OrderList.tsx (24:18)\nCall Stack\nOrderList"]) == "Localhost:3000 Unhandled Runtime Error"
+    assert with_images("[Image #1] що це?", ["Settings\nAccount\nBilling\nPayment failed\nYour card was declined. Update your payment method to keep your plan.\nUpdate card\nCancel"]) == "Settings Account Billing Payment failed Your"
+    assert with_images("[Image #1] поправ відступи на цій сторінці", ["Profile\nEdit profile\nName\nEmail\nSave changes"]) == "Profile Edit profile Name Email Save"
+    assert with_images("", ["$ npm run build\n> vite build\nerror during build:\nRollupError: Could not resolve \"./utils/date\" from \"src/pages/Report.tsx\""]) == "Could not resolve /utils/date from"
+    assert with_images("[Image #1] [Image #2]", ["ログイン\nメールアドレス\nパスワード\nログインできません。もう一度お試しください。", "Console\n401 Unauthorized POST /api/session"]) == "ませんもう一度お試しくだ"
 }
 
 test "the title model scores words as in training" {
-    near(scores(words("fix the build")), [5.2165, 2.3375, 6.1486])
-    near(scores(words("додай темну тему в налаштування і збережи вибір користувача")), [3.2872, 3.94, 5.5546, 3.5818, 4.4764, 0.145, -0.6384, -0.6335, -3.3221])
-    near(scores(words("Add a Settings page to this app: a nav link, a page with a theme choice and a save button.")), [4.3571, 0.3969, 5.1478, 3.241, 1.6985, -2.0614, -1.6629, -3.2302, -0.5084, 0.0735, -3.8146, -2.026, -3.5468, -4.4503, -3.8078, -4.5941, -6.5942, -6.9652, -5.9819, -3.4811])
-    near(scores(words("[Image #1] кнопка зберегти не працює на мобільному, пофікси")), [-4.7679, -5.8606, 4.6284, 5.8857, 5.8391, 4.7556, 2.2576, 1.4575, -1.0334])
-    near(scores(words("You are a subagent spawned by another session. Review GitHub PR #42 of this repository and report blockers.")), [-6.9269, -6.3314, -7.0736, -6.6901, -5.8063, -6.3626, -6.0647, -4.8253, 3.5125, 3.4047, 3.4303, 3.7672, 2.2796, 0.1473, 1.0831, -1.8483, -2.2486, -5.088])
-    near(scores(words("чому не відкривається модалка після логіну? глянь LoginForm.tsx")), [1.0299, 4.4449, 4.985, 6.9972, 4.3583, 3.7495, -4.9126, -4.6935])
-    near(scores(words("Can you explain how the server replays chats to the window?")), [-4.9458, -4.7356, 1.7336, 0.3978, -1.6898, 2.922, 2.1561, 3.631, 3.1629, 0.9079, 2.4184])
-    near(scores(words("перенеси логіку оплати в окремий сервіс billing")), [3.6896, 3.7756, 3.1569, 2.4209, 2.8356, 2.4089, 2.0745])
-    near(scores(words("Migrate the users table to add an archived_at column, nullable, and update the ORM model.")), [3.1555, -3.1667, 0.6687, 2.4512, 0.1176, 3.9303, 1.5315, 5.1539, 3.7714, -1.0468, -5.6858, -4.3072, -7.4073, -6.1552, -5.5686])
-    near(scores(words("hi")), [2.7611])
-    near(scores(words("登录页面在手机上显示不正常，帮我修复一下CSS")), [-2.0944, -0.5121, -0.938, 0.7396, -2.2396, 0.4176, 0.2748, 2.3871, 3.7334, 3.0835, 2.3293, 2.7159, 0.7692, -6.2459, -7.3612, -5.0748, -3.3432, -2.9283, -1.7679, 0.4904])
-    near(scores(words("ログイン画面でボタンが反応しないので直してください")), [1.8451, 2.6691, 1.4051, 1.9368, 2.7429, 0.9135, -1.0349, 0.8518, 1.3093, 1.4243, 0.3494, -0.6401, 0.2196, -4.0289, -5.3939, -5.0384, -6.2113, -5.5203, -2.0963, -2.8297, -2.2148, -3.5016, -2.1555, -2.1191, -1.0643])
-    near(scores(words("로그인 페이지에서 버튼이 작동하지 않아요, 고쳐주세요")), [-1.0355, 3.197, 4.0007, 4.6615, 3.7049, -0.285])
-    near(scores(words("Bitte füge einen Dark Mode zu den Einstellungen hinzu")), [-3.8944, -3.375, -0.7031, 3.7579, 4.3415, 5.5509, 1.4329, 2.3931, 2.6767])
-    near(scores(words("Corrige el error de validación en el formulario de registro")), [3.4686, 1.4927, 3.735, 2.0395, 2.7789, 0.5469, -1.1641, -0.647, -2.7302, -1.3069])
-    near(scores(words("أضف وضعًا داكنًا إلى صفحة الإعدادات")), [2.1681, 3.7445, 4.5155, 3.1815, 1.7016, 2.5552])
-    near(scores(words("लॉगिन पेज पर बटन काम नहीं कर रहा है, इसे ठीक करो")), [-2.5206, 1.3639, 0.734, 1.5316, 1.726, 2.7517, 1.8218, 0.6111, -0.708, -1.5821, 1.8989, 2.0665])
-    near(scores(words("แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้")), [3.1839, 4.5171])
-    near(scores(words("Γιατί αποτυγχάνει το deploy στο staging;")), [-1.6794, 2.3561, 1.5751, 5.945, 4.5949, 4.8466])
+    near(scores(words("fix the build", [])), [0.0391, 0.0555, 0.16])
+    near(scores(words("додай темну тему в налаштування і збережи вибір користувача", [])), [0.2405, -0.0626, -0.1611, 0.1307, 0.0763, 0.053, 0.2247, 0.2464, 0.1149])
+    near(scores(words("Add a Settings page to this app: a nav link, a page with a theme choice and a save button.", [])), [-0.0374, 0.2023, 0.1312, 0.094, -0.1856, -0.1122, -0.1232, 0.0984, 0.0098, -0.0837, 0.0191, -0.0219, -0.0717, -0.0479, -0.0596, -0.1539, -0.2118, -0.0614, 0.0379, -0.1915])
+    near(scores(words("[Image #1] кнопка зберегти не працює на мобільному, пофікси", [])), [0.1949, -0.0867, 0.1366, 0.2054, -0.2269, -0.3264, 0.0497, -0.0506, 0.066])
+    near(scores(words("You are a subagent spawned by another session. Review GitHub PR #42 of this repository and report blockers.", [])), [0.1625, -0.1742, 0.1985, 0.2488, 0.008, -0.1904, -0.0418, 0.0699, -0.1998, -0.2731, -0.1856, -0.1008, -0.1775, -0.1204, -0.0859, -0.2038, -0.0458, -0.2312])
+    near(scores(words("чому не відкривається модалка після логіну? глянь LoginForm.tsx", [])), [0.1194, 0.0253, 0.0634, 0.1458, -0.1807, -0.298, 0.1954, -0.3961])
+    near(scores(words("Can you explain how the server replays chats to the window?", [])), [0.0105, 0.1868, 0.0791, -0.0137, -0.1792, -0.0239, 0.2443, -0.0163, 0.0294, -0.0305, 0.1139])
+    near(scores(words("перенеси логіку оплати в окремий сервіс billing", [])), [0.1206, 0.1532, -0.0978, 0.1045, -0.0252, -0.1051, 0.1601])
+    near(scores(words("Migrate the users table to add an archived_at column, nullable, and update the ORM model.", [])), [-0.0155, 0.0223, 0.2778, -0.0168, -0.1697, -0.2682, -0.2195, 0.0183, -0.0719, -0.0723, -0.0634, 0.0869, -0.0704, -0.3354, -0.2306])
+    near(scores(words("hi", [])), [-0.0077])
+    near(scores(words("登录页面在手机上显示不正常，帮我修复一下CSS", [])), [0.0916, 0.1525, 0.2428, 0.2186, -0.1635, -0.2424, 0.12, 0.255, 0.0502, 0.1087, 0.0755, 0.0719, 0.0626, -0.0766, -0.0639, 0.2051, 0.0216, -0.013, -0.1739, 0.0513])
+    near(scores(words("ログイン画面でボタンが反応しないので直してください", [])), [0.2005, -0.2047, 0.1641, 0.1966, 0.0209, 0.0263, 0.0434, 0.1918, 0.0614, 0.1411, 0.0673, 0.1597, 0.1442, 0.114, -0.0405, -0.0572, 0.1155, -0.0996, 0.254, 0.0941, 0.2104, 0.4463, 0.2855, 0.1596, 0.0707])
+    near(scores(words("로그인 페이지에서 버튼이 작동하지 않아요, 고쳐주세요", [])), [-0.0749, 0.2426, -0.0686, 0.0168, -0.3822, -0.0778])
+    near(scores(words("Bitte füge einen Dark Mode zu den Einstellungen hinzu", [])), [0.1521, 0.0767, 0.2512, 0.2415, -0.3108, -0.2499, 0.2573, -0.1401, 0.1822])
+    near(scores(words("Corrige el error de validación en el formulario de registro", [])), [0.1912, -0.028, 0.1379, -0.0417, 0.0188, -0.2937, -0.0719, 0.0835, -0.0366, 0.1033])
+    near(scores(words("أضف وضعًا داكنًا إلى صفحة الإعدادات", [])), [0.0915, 0.1078, 0.4172, 0.0531, -0.1908, -0.0052])
+    near(scores(words("लॉगिन पेज पर बटन काम नहीं कर रहा है, इसे ठीक करो", [])), [0.0559, -0.0177, -0.0875, -0.1001, -0.2959, -0.0748, -0.0707, -0.0043, -0.0754, -0.1189, -0.2884, -0.1068])
+    near(scores(words("แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้", [])), [0.0723, 0.1913])
+    near(scores(words("Γιατί αποτυγχάνει το deploy στο staging;", [])), [0.4099, 0.1368, -0.1518, 0.1441, -0.4206, -0.4501])
+    near(scores(words("[Image #1]", ["localhost:3000\nUnhandled Runtime Error\nTypeError: Cannot read properties of undefined (reading 'map')\nsrc/components/OrderList.tsx (24:18)\nCall Stack\nOrderList"])), [0.195, -0.0858, 0.1625, 0.4209, 0.3022, 0.1865, -0.2483, -0.1582, 0.0251, -0.0005, -0.1002, -0.0061, -0.0072, -0.171, -0.1941, -0.3023, -0.1661, -0.4332, -0.0721])
+    near(scores(words("[Image #1] що це?", ["Settings\nAccount\nBilling\nPayment failed\nYour card was declined. Update your payment method to keep your plan.\nUpdate card\nCancel"])), [0.1962, -0.0849, -0.0761, -0.2044, 0.2572, 0.3024, 0.2277, 0.217, 0.116, 0.0559, 0.1664, 0.1065, 0.0881, 0.0068, 0.0813, 0.033, 0.2027, -0.1221, -0.0759, 0.0012, -0.1429, 0.1743, 0.1547, 0.0721])
+    near(scores(words("[Image #1] поправ відступи на цій сторінці", ["Profile\nEdit profile\nName\nEmail\nSave changes"])), [0.194, -0.0896, -0.0261, 0.1587, -0.1692, -0.2966, 0.1169, 0.179, 0.1695, 0.1779, 0.121, -0.0205, 0.1343, 0.1582])
+    near(scores(words("", ["$ npm run build\n> vite build\nerror during build:\nRollupError: Could not resolve \"./utils/date\" from \"src/pages/Report.tsx\""])), [0.1453, -0.0172, 0.0336, 0.16, 0.177, -0.0321, 0.1999, 0.0983, 0.0005, -0.2057, 0.206, 0.0137, 0.1684, 0.4536, 0.264, -0.1671])
+    near(scores(words("[Image #1] [Image #2]", ["ログイン\nメールアドレス\nパスワード\nログインできません。もう一度お試しください。", "Console\n401 Unauthorized POST /api/session"])), [0.1935, -0.0892, 0.1558, -0.2089, 0.2849, -0.1219, 0.2379, 0.2612, -0.077, -0.0676, 0.0739, 0.0759, 0.2512, 0.2824, 0.288, -0.0833, 0.2712, 0.0765, 0.0008, 0.1681, 0.1383, -0.2888, 0.0784, 0.0929, -0.0518, -0.0485, 0.1846, 0.2117, 0.2434, 0.1577, 0.0218, 0.0766, 0.0971, 0.1644, 0.0366, 0.1961, 0.4389, 0.2541, 0.1317, -0.0806, 0.3335, 0.0775, -0.0193, 0.0686, 0.0267])
 }
 
 priv fn near(got: Vec<f32>, want: [f32]) {

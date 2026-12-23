@@ -7,7 +7,9 @@ const cases = JSON.parse(readFileSync(new URL("../model/fixtures.json", import.m
 
 test("matches the int8 model in PyTorch", () => {
   for (const c of cases) {
-    assert.equal(title(c.text), c.title, c.text);
-    scores(c.text).forEach((s, i) => assert.ok(Math.abs(s - c.scores[i]) < 2e-3, `${c.text} word ${i}: ${s} vs ${c.scores[i]}`));
+    assert.equal(title(c.text, c.images), c.title, c.text);
+    const s = scores(c.text, c.images);
+    assert.equal(s.length, c.scores.length, c.text);
+    s.forEach((s, i) => assert.ok(Math.abs(s - c.scores[i]) < 2e-3, `${c.text} word ${i}: ${s} vs ${c.scores[i]}`));
   }
 });
