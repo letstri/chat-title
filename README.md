@@ -15,8 +15,8 @@ The model is one file, [`model/title.bin`](model/title.bin), described in [SPEC.
 
 | Runtime | Install | Use | Time a title |
 |---|---|---|---|
-| JavaScript / TypeScript (Node, Deno, Bun, browsers) | `pnpm add github:letstri/chat-title#path:/js` | `import { title } from "chat-title"` | ~1.7 ms |
-| Python 3.9+ | `pip install "git+https://github.com/letstri/chat-title#subdirectory=python"` | `from chat_title import title` | ~27 ms |
+| JavaScript / TypeScript (Node, Deno, Bun, browsers) | `pnpm add "github:letstri/chat-title#v0.3.0&path:/js"` | `import { title } from "chat-title"` | ~1.7 ms |
+| Python 3.9+ | `pip install "git+https://github.com/letstri/chat-title@v0.3.0#subdirectory=python"` | `from chat_title import title` | ~27 ms |
 | [Blood](https://github.com/anomalyco/blood) | `blood pkg add github:letstri/chat-title@v0.3.0 --name chat_title` | `chat_title.of(text)` | ~0.4 ms |
 
 Each returns `""` for a message with no words, so you can fall back to your own title. To run it anywhere else, port [SPEC.md](SPEC.md) (about 250 lines of code in each runtime) and check it against `model/fixtures.json`.
