@@ -11,15 +11,79 @@ A tiny model that names a chat from its first message, in any language. It has 2
 | 登录页面在手机上显示不正常，帮我修复一下CSS | 手机上显示不正常 |
 | 로그인 페이지에서 버튼이 작동하지 않아요, 고쳐주세요 | 페이지에서 버튼이 작동하지 않아요 |
 
-The model is one file, [`model/title.bin`](model/title.bin), described in [SPEC.md](SPEC.md). Three runtimes read it, and each is tested against the same fixtures from PyTorch:
+The model is one file, [`model/title.bin`](model/title.bin), described in [SPEC.md](SPEC.md). Four runtimes read it. Each is tested against the same fixtures from PyTorch, so they all give the same titles. Each returns `""` for a message with no words, so you can fall back to your own title.
 
-| Runtime | Install | Use | Time a title |
-|---|---|---|---|
-| JavaScript / TypeScript (Node, Deno, Bun, browsers) | `pnpm add "github:letstri/chat-title#v0.3.0&path:/js"` | `import { title } from "chat-title"` | ~1.7 ms |
-| Python 3.9+ | `pip install "git+https://github.com/letstri/chat-title@v0.3.0#subdirectory=python"` | `from chat_title import title` | ~27 ms |
-| [Blood](https://github.com/anomalyco/blood) | `blood pkg add github:letstri/chat-title@v0.3.0 --name chat_title` | `chat_title.of(text)` | ~0.4 ms |
+| Runtime | Time a title |
+|---|---|
+| [JavaScript / TypeScript](#javascript--typescript) | ~1.7 ms |
+| [Python](#python) | ~27 ms |
+| [Rust](#rust) | ~0.4 ms |
+| [Blood](#blood) | ~0.4 ms |
 
-Each returns `""` for a message with no words, so you can fall back to your own title. To run it anywhere else, port [SPEC.md](SPEC.md) (about 250 lines of code in each runtime) and check it against `model/fixtures.json`.
+### JavaScript / TypeScript
+
+Node, Deno, Bun and browsers; no dependencies; types included.
+
+```sh
+npm install chat-title
+```
+
+```js
+import { title } from "chat-title";
+
+title("Can you explain how the server replays chats to the window?");
+// "Server replays chats to the window"
+title("登录页面在手机上显示不正常，帮我修复一下CSS");
+// "手机上显示不正常"
+```
+
+### Python
+
+Python 3.9+, pure Python, no dependencies.
+
+```sh
+pip install "git+https://github.com/letstri/chat-title@v0.3.1#subdirectory=python"
+```
+
+```python
+from chat_title import title
+
+title("[Image #1] кнопка зберегти не працює на мобільному, пофікси")
+# "Кнопка зберегти не працює на мобільному"
+title("Bitte füge einen Dark Mode zu den Einstellungen hinzu")
+# "Dark Mode zu den Einstellungen hinzu"
+```
+
+### Rust
+
+No dependencies; the model is compiled into the crate.
+
+```toml
+[dependencies]
+chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.3.1" }
+```
+
+```rust
+fn main() {
+    let name = chat_title::title("로그인 페이지에서 버튼이 작동하지 않아요, 고쳐주세요");
+    assert_eq!(name, "페이지에서 버튼이 작동하지 않아요");
+}
+```
+
+### Blood
+
+```sh
+blood pkg add github:letstri/chat-title@v0.3.1 --name chat_title
+```
+
+```blood
+let name = chat_title.of("أضف وضعًا داكنًا إلى صفحة الإعدادات")
+// "أضف وضعًا داكنًا إلى صفحة الإعدادات"
+```
+
+### Anywhere else
+
+Port [SPEC.md](SPEC.md) (about 250 lines of code in each runtime above) and check it against `model/fixtures.json`.
 
 It names the chats in final, a native Claude Code client.
 
@@ -47,10 +111,10 @@ uv run synth_like.py data/real.json data/test.json 0 100 data/like.jsonl  # synt
 uv run synth_lang.py data/real.json data/test.json 0 160 data/lang.jsonl  # the same in 40 languages
 # (label the synthetic messages into data/synthl*.jsonl and data/lang*.jsonl the same way)
 uv run title.py data                                             # train, then export
-blood test && (cd js && npm test) && (cd python && python3 -m unittest)
+blood test && (cd js && npm test) && (cd python && python3 -m unittest) && (cd rust && cargo test)
 ```
 
-`title.py` holds out a sixth of the real messages as the test set. The export writes `model/title.bin`, then `model/fixtures.json` with what the int8 model in PyTorch titles a few messages, then the copy each runtime ships (`js/weights.js`, `python/chat_title/title.bin`, `weights.blood` and `title_tests.blood`). Training imports its features from `python/chat_title/features.py`, so the Python runtime is the reference that `js/index.js` and `title.blood` mirror.
+`title.py` holds out a sixth of the real messages as the test set. The export writes `model/title.bin`, then `model/fixtures.json` with what the int8 model in PyTorch titles a few messages, then the copy each runtime ships (`js/weights.js`, `python/chat_title/title.bin`, `rust/title.bin`, `weights.blood` and `title_tests.blood`). Training imports its features from `python/chat_title/features.py`, so the Python runtime is the reference that `js/index.js`, `rust/src/lib.rs` and `title.blood` mirror.
 
 ## License
 

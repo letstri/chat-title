@@ -3,7 +3,7 @@
 A tiny model that names a chat from its first message, in any language. No dependencies; Node, Deno, Bun and browsers; about 2 ms a title.
 
 ```sh
-pnpm add "github:letstri/chat-title#v0.3.0&path:/js"
+npm install chat-title
 ```
 
 ```js
