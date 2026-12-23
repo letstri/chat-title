@@ -16,7 +16,7 @@ It names the chats in final, a native Claude Code client.
 ## Install
 
 ```sh
-blood pkg add github:letstri/chat-title@v0.1.0
+blood pkg add github:letstri/chat-title@v0.1.0 --name chat_title
 ```
 
 ## How it works
