@@ -1,1 +1,4 @@
 * text=auto eol=lf
+*.bin binary
+js/weights.js -diff linguist-generated
+weights.blood -diff linguist-generated

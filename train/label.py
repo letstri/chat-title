@@ -1,6 +1,7 @@
 """The teacher: Claude names each message with words copied from it.
 label.py MESSAGES.json START END OUT.jsonl appends {"text", "title"} rows."""
 import json,sys,subprocess,os,re
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python", "chat_title"))
 from features import tokens
 PROMPT='''You title chats in a chat app. For each numbered message below (the first message of a chat), write a short title that says what the chat is about.
 

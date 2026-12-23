@@ -1,4 +1,5 @@
-"""Tokens and sparse features for the title model. title.blood mirrors this file exactly."""
+"""Words and sparse features for the title model (SPEC.md). title.blood and js/index.js mirror
+this file exactly; train/ imports it."""
 
 STRIP = set('.,:;!?()[]{}"\'«»“”‘’*`<>')
 MAX_TOKENS = 96

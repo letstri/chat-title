@@ -1,0 +1,18 @@
+[project]
+name = "chat-title"
+version = "0.2.0"
+description = "A tiny model that names a chat from its first message. Pure Python, no dependencies."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+keywords = ["title", "chat", "llm", "summarization", "tiny-model"]
+
+[project.urls]
+Repository = "https://github.com/letstri/chat-title"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["chat_title"]

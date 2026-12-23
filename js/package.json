@@ -1,0 +1,14 @@
+{
+  "name": "chat-title",
+  "version": "0.2.0",
+  "description": "A tiny model that names a chat from its first message. No dependencies, runs anywhere JavaScript runs.",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "files": ["index.js", "index.d.ts", "weights.js", "README.md"],
+  "scripts": { "test": "node --test test.js" },
+  "repository": { "type": "git", "url": "git+https://github.com/letstri/chat-title.git", "directory": "js" },
+  "keywords": ["title", "chat", "llm", "summarization", "tiny-model"],
+  "license": "MIT"
+}
