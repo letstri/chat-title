@@ -14,7 +14,7 @@ priv const MAX_TOKENS: u64 = 96
 priv const MAX_IMAGE_TOKENS: u64 = 64
 /// The most a title costs: a spaced word costs 2, a solo character (Han, kana) 1.
 priv const MAX_COST: u64 = 12
-priv const FEATURES: u64 = 12
+priv const FEATURES: u64 = 13
 
 priv const WORD: u64 = 4096
 priv const PRE: u64 = 1024
@@ -30,7 +30,8 @@ priv const OFF_LINE: u64 = 6243
 priv const OFF_SENT: u64 = 6245
 priv const OFF_GLUE: u64 = 6249
 priv const OFF_SOURCE: u64 = 6251
-priv const ROWS: u64 = 6253
+priv const OFF_SAYS: u64 = 6253
+priv const ROWS: u64 = 6260
 
 /// One word: its text without the punctuation around it, the marks before and after it, whether
 /// it starts a line, whether it follows the word before with no blank, and where it comes from
@@ -213,9 +214,21 @@ priv fn punct(s: str, last: bool) -> u64 {
     mark(if last { last_char(s) } else { first_char(s) })
 }
 
+/// Whether a word only stands for an attachment: `Image` or `#3` in "[Image #3]".
+priv fn marker(core: str) -> bool {
+    if core == "Image" { return true }
+    if core.len() < 2 || core.byte(0) != '#' { return false }
+    for k in 1..core.len() { if core.byte(k) < '0' || core.byte(k) > '9' { return false } }
+    true
+}
+
 /// Each word's FEATURES rows of the feature table; position and sentences count afresh in each
-/// source.
+/// source. Every word also knows how much the message says: its words that are not attachment
+/// markers.
 priv fn features(ws: Vec<Word>) -> Vec<u64> {
+    let said: u64 = 0
+    for w in ws { if w.source == 0 && !marker(w.core) { said += 1 } }
+    let says = OFF_SAYS + bucket(said, [1, 2, 3, 4, 6, 9])
     let out: Vec<u64> = []
     let sent: u64 = 0
     let pos: u64 = 0
@@ -263,6 +276,7 @@ priv fn features(ws: Vec<Word>) -> Vec<u64> {
         out.push(OFF_SENT + std.num.min(sent, 3))
         out.push(OFF_GLUE + (if w.glued { 1 } else { 0 }))
         out.push(OFF_SOURCE + (if w.source > 0 { 1 } else { 0 }))
+        out.push(says)
         if !w.trail.is_empty() {
             let m = mark(last_char(w.trail))
             if m == 2 || m == 3 || m == 5 || m == 6 { sent += 1 }

@@ -4,7 +4,7 @@ import weights from "./weights.js";
 const STRIP = new Set(Array.from('.,:;!?()[]{}"\'«»“”‘’*`<>', (c) => c.codePointAt(0)));
 const BLANKS = new Set([9, 10, 13, 32, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a]);
 const MARKS = new Map(Object.entries({ ",": 1, "，": 1, "、": 1, "،": 1, ".": 2, "。": 2, "।": 2, "۔": 2, "｡": 2, ":": 3, "：": 3, ";": 4, "；": 4, "؛": 4, "?": 5, "？": 5, "؟": 5, "!": 6, "！": 6, ")": 7, "）": 7 }).map(([k, v]) => [k.codePointAt(0), v]));
-const OFF = { pre: 4096, suf: 5120, shape: 6144, len: 6208, pos: 6215, lead: 6225, trail: 6234, line: 6243, sent: 6245, glue: 6249, source: 6251 };
+const OFF = { pre: 4096, suf: 5120, shape: 6144, len: 6208, pos: 6215, lead: 6225, trail: 6234, line: 6243, sent: 6245, glue: 6249, source: 6251, says: 6253 };
 
 let model = null;
 
@@ -126,8 +126,15 @@ const bucket = (x, edges) => { const i = edges.findIndex((e) => x < e); return i
 const lastCp = (s) => { const cs = Array.from(s); return cs[cs.length - 1].codePointAt(0); };
 const punct = (s, last) => (s ? MARKS.get(last ? lastCp(s) : s.codePointAt(0)) ?? 8 : 0);
 
-/** Each word's twelve rows of the feature table; position and sentences count afresh in each source. */
+/** Whether a word only stands for an attachment: `Image` or `#3` in "[Image #3]". */
+const marker = (core) => core === "Image" || /^#[0-9]+$/.test(core);
+
+/**
+ * Each word's thirteen rows of the feature table; position and sentences count afresh in each
+ * source. Every word also knows how much the message says: its words that are not attachment markers.
+ */
 function features(m, ws) {
+  const says = OFF.says + bucket(ws.filter((w) => w.source === 0 && !marker(w.core)).length, [1, 2, 3, 4, 6, 9]);
   let sent = 0, pos = 0, source = 0;
   return ws.map((w) => {
     if (w.source !== source) { sent = 0; pos = 0; source = w.source; }
@@ -153,6 +160,7 @@ function features(m, ws) {
       OFF.sent + Math.min(sent, 3),
       OFF.glue + (w.glued ? 1 : 0),
       OFF.source + (w.source ? 1 : 0),
+      says,
     ];
     if (w.trail && [2, 3, 5, 6].includes(MARKS.get(lastCp(w.trail)))) sent++;
     pos++;

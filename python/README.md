@@ -1,9 +1,9 @@
 # chat-title for Python
 
-A tiny model that names a chat from its first message, in any language. Pure Python, no dependencies, about 27 ms a title.
+A tiny model that names a chat from its first message, in any language, and from the text in its screenshots. Pure Python, no dependencies, about 27 ms a title.
 
 ```sh
-pip install git+https://github.com/letstri/chat-title@v0.3.1#subdirectory=python
+pip install git+https://github.com/letstri/chat-title@v0.4.0#subdirectory=python
 ```
 
 ```python
@@ -11,6 +11,11 @@ from chat_title import title
 
 title("Add a Settings page to this app: a nav link, a page with a theme choice and a save button.")
 # "Add a Settings page to"
+
+# With the text OCR reads off a screenshot, one string an image:
+title("[Image #1] що це?", ["Settings\nBilling\nPayment failed\nYour card was declined. Update your payment method to keep your plan."])
+# "Failed Your card was declined"
+
 title("  ...  ")
 # "" (no words: fall back to your own title)
 ```

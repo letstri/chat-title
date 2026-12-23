@@ -25,6 +25,7 @@ const OFF_LINE: u32 = 6243;
 const OFF_SENT: u32 = 6245;
 const OFF_GLUE: u32 = 6249;
 const OFF_SOURCE: u32 = 6251;
+const OFF_SAYS: u32 = 6253;
 
 /// One word: its text without the punctuation around it, the marks before and after it, whether
 /// it starts a line, whether it follows the word before with no blank, and where it comes from (0
@@ -220,8 +221,16 @@ fn punct(s: &str, last: bool) -> u32 {
     c.map_or(0, mark)
 }
 
-/// Each word's twelve rows of the feature table; position and sentences count afresh in each source.
-fn features(m: &Model, ws: &[Word]) -> Vec<[u32; 12]> {
+/// Whether a word only stands for an attachment: `Image` or `#3` in "[Image #3]".
+fn marker(core: &str) -> bool {
+    core == "Image" || (core.len() > 1 && core.starts_with('#') && core[1..].bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Each word's thirteen rows of the feature table; position and sentences count afresh in each
+/// source. Every word also knows how much the message says: its words that are not attachment
+/// markers.
+fn features(m: &Model, ws: &[Word]) -> Vec<[u32; 13]> {
+    let says = OFF_SAYS + bucket(ws.iter().filter(|w| w.source == 0 && !marker(&w.core)).count(), &[1, 2, 3, 4, 6, 9]);
     let (mut sent, mut pos, mut source) = (0, 0, 0);
     ws.iter()
         .map(|w| {
@@ -249,6 +258,7 @@ fn features(m: &Model, ws: &[Word]) -> Vec<[u32; 12]> {
                 OFF_SENT + sent.min(3),
                 OFF_GLUE + w.glued as u32,
                 OFF_SOURCE + (w.source > 0) as u32,
+                says,
             ];
             if matches!(w.trail.chars().last().map(mark), Some(2 | 3 | 5 | 6)) { sent += 1; }
             pos += 1;

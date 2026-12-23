@@ -275,7 +275,7 @@ PARITY = [
     'أضف وضعًا داكنًا إلى صفحة الإعدادات',
     'लॉगिन पेज पर बटन काम नहीं कर रहा है, इसे ठीक करो',
     'แก้บั๊กหน้าล็อกอิน ปุ่มกดไม่ได้',
-    'Γιατί αποτυγχάνει το deploy στο staging;',
+    'Πρόσθεσε έλεγχο για κενό email στη φόρμα εγγραφής',
     ('[Image #1]', ['localhost:3000\nUnhandled Runtime Error\nTypeError: Cannot read properties of undefined (reading \'map\')\nsrc/components/OrderList.tsx (24:18)\nCall Stack\nOrderList']),
     ('[Image #1] що це?', ['Settings\nAccount\nBilling\nPayment failed\nYour card was declined. Update your payment method to keep your plan.\nUpdate card\nCancel']),
     ('[Image #1] поправ відступи на цій сторінці', ['Profile\nEdit profile\nName\nEmail\nSave changes']),

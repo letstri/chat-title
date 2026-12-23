@@ -2,18 +2,19 @@
 
 This is everything a runtime needs to give the same titles as the shipped ones. The reference is `python/chat_title/` (its `features.py` is also what training uses). `model/fixtures.json` lists messages in many scripts with their expected titles and per-word scores: a port is right when it matches them, scores within 0.002.
 
-## `model/title.bin` (version 2)
+## `model/title.bin` (version 3)
 
 Little-endian.
 
 | Bytes | Field |
 |---|---|
 | 4 | magic `CTTL` |
-| u32 | format version, `2` |
+| u32 | format version, `3` |
 | u32 | `D`, vector width (32) |
 | u32 | `LAYERS`, scan layers (2) |
-| u32 | `ROWS`, rows of the feature table (6251) |
-| u32 | `MAX_TOKENS`, words read (96) |
+| u32 | `ROWS`, rows of the feature table (6260) |
+| u32 | `MAX_TOKENS`, words read from the message (96) |
+| u32 | `MAX_IMAGE_TOKENS`, words read from its images, in all (64) |
 | u32 | `MAX_COST`, the most a title costs (12) |
 | u32 | `N`, tensors |
 | 4 × u32 | `NL`, `NU`, `NP`, `NS`: lengths of the four tables |
@@ -32,9 +33,13 @@ Tensors, in order (matrices row-major, `[out][in]`):
 2. for each layer: `in_w [D][D]`, `in_b [D]`, `back_w [D][D]`, `back_b [D]`, `dec_f [D]`, `dec_b [D]`, `mix_w [D][3D]`, `mix_b [D]`
 3. `out_w [D]`, `out_b [1]`
 
+## Input
+
+A title is made from the message's text and, optionally, the text of its images: one string an image, as OCR reads it off the screenshot (lines separated by LF, top to bottom). How the text is read is up to the host; the model only sees the strings.
+
 ## Words
 
-Characters are Unicode code points.
+Characters are Unicode code points. The words are the message's own (source 0), then those of each image's text in turn (source `k` for the `k`-th image). Each text is cut on its own as below. The message gives at most `MAX_TOKENS` words, and the images give at most `MAX_IMAGE_TOKENS` between them, in order.
 
 **Blanks** are U+0009, U+000A, U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
 
@@ -46,7 +51,6 @@ Characters are Unicode code points.
 4. The chunk's own stripped ends go before the first word's `lead` and after the last word's `trail`.
 5. `line` is true for the chunk's first word when the chunk is the first one, or when an LF comes in the blanks before it. `glued` is true for every word of a chunk except the first.
 
-Only the first `MAX_TOKENS` words are read.
 
 ## Features
 
@@ -56,7 +60,9 @@ Only the first `MAX_TOKENS` words are read.
 - `mark(c)`: 1 for `, ， 、 ،`; 2 for `. 。 । ۔ ｡`; 3 for `: ：`; 4 for `; ； ؛`; 5 for `? ？ ؟`; 6 for `! ！`; 7 for `) ）`; else 8.
 - `punct(s)`: 0 if `s` is empty, else `mark` of its first character (for `lead`) or its last (for `trail`).
 
-Every word's features are eleven row indices. Let `low` be its core lowered, `n` its length in code points and `pos` its index:
+A word is a **marker** when its core is `Image` or `#` followed by digits (what "[Image #3]" leaves). `says` is the number of the message's words (source 0) that are not markers.
+
+Every word's features are thirteen row indices. Let `low` be its core lowered, `n` its length in code points and `pos` its index among the words of its source:
 
 | Row | Value |
 |---|---|
@@ -69,13 +75,15 @@ Every word's features are eleven row indices. Let `low` be its core lowered, `n`
 | lead | `6225 + punct(lead)` |
 | trail | `6234 + punct(trail)` |
 | line | `6243 + (1 if line else 0)` |
-| sentence | `6245 + min(sentences, 3)`, where `sentences` counts the earlier words whose `trail` ends in a mark of class 2, 3, 5 or 6 |
+| sentence | `6245 + min(sentences, 3)`, where `sentences` counts the earlier words of its source whose `trail` ends in a mark of class 2, 3, 5 or 6 |
 | glued | `6249 + (1 if glued else 0)` |
+| source | `6251 + (1 if the word comes from an image else 0)` |
+| says | `6253 + bucket(says, [1, 2, 3, 4, 6, 9])`, the same for every word |
 
 ## Model
 
 ```
-x[t]      = tanh(sum of emb[row] over the word's eleven rows)
+x[t]      = tanh(sum of emb[row] over the word's thirteen rows)
 for each layer:
   a_f     = sigmoid(dec_f);  a_b = sigmoid(dec_b)
   f[t]    = a_f * f[t-1] + (1 - a_f) * tanh(in_w · x[t] + in_b)          f[-1] = 0, t ascending
@@ -88,8 +96,8 @@ score[t]  = out_w · x[t] + out_b
 
 A word whose core starts with a **solo** character costs 1; any other word costs 2.
 
-1. Over every run of consecutive words costing at most `MAX_COST` in total, take the one whose scores add up highest.
+1. Over every run of consecutive words from one source costing at most `MAX_COST` in total, take the one whose scores add up highest. A title never mixes the message with an image, or two images.
 2. Scan by start, then by end, both ascending. Replace the best only when a sum is strictly greater. Start with the run made of the first word alone.
 3. The title is the run's cores, joined by a space before each word that is not `glued`. Its first character is mapped by `upper`.
 
-A message with no words has the title `""`.
+With no words at all, the title is `""`.

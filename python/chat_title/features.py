@@ -32,8 +32,9 @@ OFF_LINE = OFF_TRAIL + 9
 OFF_SENT = OFF_LINE + 2
 OFF_GLUE = OFF_SENT + 4
 OFF_SOURCE = OFF_GLUE + 2
-ROWS = OFF_SOURCE + 2
-FEATURES = 12
+OFF_SAYS = OFF_SOURCE + 2
+ROWS = OFF_SAYS + 7
+FEATURES = 13
 
 
 class Tables:
@@ -176,9 +177,16 @@ def punct(s, last):
     return MARKS.get(ord(s[-1] if last else s[0]), 8)
 
 
+def marker(core):
+    """Whether a word only stands for an attachment: `Image` or `#3` in "[Image #3]"."""
+    return core == 'Image' or (core[0] == '#' and len(core) > 1 and all('0' <= c <= '9' for c in core[1:]))
+
+
 def features(ws, t):
     """FEATURES rows of the table for each of words(); position and sentences count afresh in
-    each source."""
+    each source. Every word also knows how much the message says: its words that are not
+    attachment markers."""
+    says = OFF_SAYS + bucket(sum(1 for w in ws if w[5] == 0 and not marker(w[0])), [1, 2, 3, 4, 6, 9])
     rows, sent, pos, source = [], 0, 0, 0
     for core, lead, trail, nl, glued, src in ws:
         if src != source: sent, pos, source = 0, 0, src
@@ -204,6 +212,7 @@ def features(ws, t):
             OFF_SENT + min(sent, 3),
             OFF_GLUE + (1 if glued else 0),
             OFF_SOURCE + (1 if src else 0),
+            says,
         ])
         if trail and MARKS.get(ord(trail[-1]), 0) in (2, 3, 5, 6): sent += 1
         pos += 1

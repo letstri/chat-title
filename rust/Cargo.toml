@@ -1,8 +1,8 @@
 [package]
 name = "chat-title"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
-description = "A tiny model that names a chat from its first message, in any language. No dependencies."
+description = "A tiny model that names a chat from its first message, in any language and from the text in its screenshots. No dependencies."
 license = "MIT"
 repository = "https://github.com/letstri/chat-title"
 readme = "README.md"
