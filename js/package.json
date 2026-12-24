@@ -1,6 +1,6 @@
 {
   "name": "chat-title",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "A tiny model that names a chat from its first message, in any language and from the text in its screenshots. No dependencies, runs anywhere JavaScript runs.",
   "type": "module",
   "main": "index.js",

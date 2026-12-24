@@ -18,6 +18,10 @@ title("[Image #1]", ["localhost:3000\nUnhandled Runtime Error\nTypeError: Cannot
 
 title("  ...  ");
 // "" (no words: fall back to your own title)
+
+// Settings: a cap of 24 characters, never a cut word. After the images, or in their place.
+title("чому не відкривається модалка після логіну? глянь LoginForm.tsx", { maxLength: 24 });
+// "Не відкривається модалка"
 ```
 
 How it works, its numbers and its limits: https://github.com/letstri/chat-title

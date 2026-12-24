@@ -1,6 +1,6 @@
 # Model format and inference
 
-This is everything a runtime needs to give the same titles as the shipped ones. The reference is `python/chat_title/` (its `features.py` is also what training uses). `model/fixtures.json` lists messages in many scripts with their expected titles and per-word scores: a port is right when it matches them, scores within 0.002.
+This is everything a runtime needs to give the same titles as the shipped ones. The reference is `python/chat_title/` (its `features.py` is also what training uses). `model/fixtures.json` lists messages in many scripts with their expected titles and per-word scores: a port is right when it matches them, scores within 0.002. Each also has `settings`: objects with a value for some settings (`max_length`) and the `title` they give, left out where two runs score too close to call.
 
 ## `model/title.bin` (version 3)
 
@@ -36,6 +36,14 @@ Tensors, in order (matrices row-major, `[out][in]`):
 ## Input
 
 A title is made from the message's text and, optionally, the text of its images: one string an image, as OCR reads it off the screenshot (lines separated by LF, top to bottom). How the text is read is up to the host; the model only sees the strings.
+
+## Settings
+
+A host may pass settings with the input. Each is optional, and without it the title is what the model alone gives.
+
+| Setting | Meaning |
+|---|---|
+| `max_length` | The most code points the title may have, counting the spaces that join its words. Absent means no limit; `0` always gives `""`. Where a runtime's types allow them: a fraction acts as the whole number below it, infinity is no limit, and a value that is not a length (negative, NaN, not a number) is refused with an error, as is a setting that does not exist. Nothing the host passes is silently ignored. |
 
 ## Words
 
@@ -97,8 +105,9 @@ score[t]  = out_w · x[t] + out_b
 A word whose core starts with a **solo** character costs 1; any other word costs 2.
 
 1. Over every run of consecutive words from one source costing at most `MAX_COST` in total, take the one whose scores add up highest. A title never mixes the message with an image, or two images.
-2. Scan by start, then by end, both ascending. Replace the best only when a sum is strictly greater. Start with the run made of the first word alone.
-3. The title is the run's cores, joined by a space before each word that is not `glued`.
-4. Its first character is mapped by `upper` only when the first word reads as a word, not a name or a path. That means: the character is in **upper**, `lower(upper(c)) = c`, no later character of the word is in **lower** (so `iPhone` and `gRPC` stay), and the word has none of `/ . _ @ : #` (so `package.json` and URLs stay).
+2. With `max_length`, a run counts only when its title (step 4) has at most that many code points: its cores' lengths, plus one for each word after the first that is not `glued`. Step 5 never changes the length.
+3. Scan by start, then by end, both ascending. The first run that counts is the best to begin with (without `max_length`, the first word alone). Replace the best only when a sum is strictly greater. When no run counts, because every word is longer than `max_length`, the title is `""`.
+4. The title is the run's cores, joined by a space before each word that is not `glued`.
+5. Its first character is mapped by `upper` only when the first word reads as a word, not a name or a path. That means: the character is in **upper**, `lower(upper(c)) = c`, no later character of the word is in **lower** (so `iPhone` and `gRPC` stay), and the word has none of `/ . _ @ : #` (so `package.json` and URLs stay).
 
 With no words at all, the title is `""`.

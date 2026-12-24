@@ -13,3 +13,40 @@ test("matches the int8 model in PyTorch", () => {
     s.forEach((s, i) => assert.ok(Math.abs(s - c.scores[i]) < 2e-3, `${c.text} word ${i}: ${s} vs ${c.scores[i]}`));
   }
 });
+
+test("keeps to a max length", () => {
+  for (const c of cases) {
+    for (const { max_length: maxLength, title: want } of c.settings) {
+      const got = title(c.text, c.images, { maxLength });
+      assert.equal(got, want, `${c.text} in ${maxLength}`);
+      assert.ok(Array.from(got).length <= maxLength);
+    }
+    for (const none of [undefined, null, {}, { maxLength: undefined }, { maxLength: null }, { maxLength: Infinity }, { maxLength: 1000 }]) {
+      assert.equal(title(c.text, c.images, none), c.title);
+    }
+    if (!c.images.length) assert.equal(title(c.text, { maxLength: 12 }), title(c.text, [], { maxLength: 12 }));
+  }
+});
+
+test("takes a lone image or none with settings", () => {
+  const image = "Billing\nPayment failed\nYour card was declined.";
+  assert.equal(title("[Image #1]", image, { maxLength: 12 }), title("[Image #1]", [image], { maxLength: 12 }));
+  assert.equal(title("fix the build", null, { maxLength: 6 }), "Build");
+  assert.equal(title("fix the build", undefined, { maxLength: 6.9 }), "Build");
+});
+
+test("refuses a max length that is not one", () => {
+  for (const maxLength of [NaN, -1, -Infinity]) assert.throws(() => title("fix the build", [], { maxLength }), RangeError);
+  for (const maxLength of ["24", true, [24], {}, 24n]) assert.throws(() => title("fix the build", [], { maxLength }), TypeError);
+  assert.throws(() => title("fix the build", [], 24), TypeError);
+  assert.throws(() => title("fix the build", [], new Map()), TypeError);
+});
+
+test("refuses settings it does not know or cannot place", () => {
+  assert.throws(() => title("fix the build", { maxLenght: 3 }), /unknown setting "maxLenght"/);
+  assert.throws(() => title("fix the build", [], { max_length: 3 }), TypeError);
+  assert.throws(() => title("[Image #1]", { maxLength: 6 }, ["Payment failed"]), TypeError);
+  assert.throws(() => title("fix the build", { maxLength: 3 }, { maxLength: 6 }), TypeError);
+  assert.equal(title("fix the build", Object.assign(Object.create(null), { maxLength: 6 })), "Build");
+  assert.throws(() => title("  ...  ", [], { maxLength: NaN }), RangeError);
+});

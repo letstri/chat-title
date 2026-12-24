@@ -226,17 +226,28 @@ def cost(word, t):
     return 1 if t.is_solo(ord(word[0][0])) else 2
 
 
-def best_run(scores, words, t):
-    """(start, end) of the run of words from one source costing at most MAX_COST whose scores add
-    up highest; the first word alone to begin with, replaced only by a strictly higher sum."""
-    best, top = (0, 1), scores[0]
+def runs(scores, words, t, max_length=None):
+    """Every run of words a title may be, as (start, end, sum of scores), in scan order: words of
+    one source costing at most MAX_COST and, with max_length, whose title has at most that many
+    characters (the spaces between its words too)."""
     for a in range(len(scores)):
-        total, spent = 0.0, 0
+        total, spent, length = 0.0, 0, 0
         for b in range(a, len(scores)):
             spent += cost(words[b], t)
+            length += len(words[b][0]) + (1 if b > a and not words[b][4] else 0)
             if spent > MAX_COST or words[b][5] != words[a][5]: break
+            if max_length is not None and length > max_length: break
             total += scores[b]
-            if total > top: top, best = total, (a, b + 1)
+            yield a, b + 1, total
+
+
+def best_run(scores, words, t, max_length=None):
+    """(start, end) of the run of runs() whose scores add up highest: the first one to begin with,
+    replaced only by a strictly higher sum. None when there is no run, which only happens when
+    not even one word is as short as max_length."""
+    best, top = None, 0.0
+    for a, b, total in runs(scores, words, t, max_length):
+        if best is None or total > top: top, best = total, (a, b)
     return best
 
 

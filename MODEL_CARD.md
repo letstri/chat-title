@@ -47,5 +47,6 @@ Per language, with 16–21 test messages each (so ±0.1 is noise):
 - A long pasted block (a traceback, a log) can win over the typed line before it.
 - In images, OCR lines are just consecutive words to the model, so a title can run across two lines or start mid-phrase ("Failed Your card was declined").
 - The first letter is raised only when the first word reads as a word: `iPhone`, `gRPC`, `package.json` and URLs stay as written, but `npm` still becomes `Npm`.
-- Text is not normalized: a decomposed `é` hashes differently from a composed one.
+- Text is not normalized: a decomposed `é` hashes differently from a composed one. A decomposed kana (`か` + `゙`, as macOS writes file names) is two words, so a title can start on the mark or, under a max length, be the mark alone.
+- A max length picks the best run that fits, and the model learned what a title of about six words keeps, not what a short one should say. Under some 30 characters the title is often a fragment or a lone connective ("Add a" in 12, "To" in 3). It works as a cap, not as a way to shorten titles.
 - Outside English and Ukrainian it has only seen synthetic messages. Its idea of a good title comes from one developer's habits.

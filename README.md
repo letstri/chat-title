@@ -59,7 +59,7 @@ title("[Image #1]", [screenshot]);
 Python 3.9+, pure Python, no dependencies.
 
 ```sh
-pip install "git+https://github.com/letstri/chat-title@v0.4.1#subdirectory=python"
+pip install "git+https://github.com/letstri/chat-title@v0.5.0#subdirectory=python"
 ```
 
 ```python
@@ -79,7 +79,7 @@ No dependencies; the model is compiled into the crate.
 
 ```toml
 [dependencies]
-chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.4.1" }
+chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.5.0" }
 ```
 
 ```rust
@@ -95,7 +95,7 @@ fn main() {
 ### Blood
 
 ```sh
-blood pkg add github:letstri/chat-title@v0.4.1 --name chat_title
+blood pkg add github:letstri/chat-title@v0.5.0 --name chat_title
 ```
 
 ```blood
@@ -105,9 +105,37 @@ let shot = chat_title.with_images("[Image #1]", ["localhost:3000\nUnhandled Runt
 // "Cannot read properties of undefined"
 ```
 
+### Settings
+
+Every runtime takes the same settings, each optional.
+
+| Setting | What it does | Default |
+|---|---|---|
+| max length | The most characters the title may have, spaces included, counted in Unicode code points. The title is the best one that fits, never a cut word (in Chinese and Japanese, where a character is a word, never a cut character). It is `""` when no word of the chat is that short, so you can fall back to your own. JavaScript and Python refuse a value that is not a length (negative, NaN, not a number), and JavaScript a setting it does not know. | no limit |
+
+```js
+title("чому не відкривається модалка після логіну? глянь LoginForm.tsx", { maxLength: 24 });
+// "Не відкривається модалка"; with images, title(text, images, { maxLength: 24 })
+```
+
+```python
+title("чому не відкривається модалка після логіну? глянь LoginForm.tsx", max_length=24)
+```
+
+```rust
+let options = chat_title::Options::new().max_length(24);
+chat_title::title_with_options("чому не відкривається модалка після логіну? глянь LoginForm.tsx", &[], &options);
+```
+
+```blood
+chat_title.with_options("чому не відкривається модалка після логіну? глянь LoginForm.tsx", [], chat_title.Options { max_length: .Some(24) })
+```
+
+The max length is a cap, for a column in a database or a message that is one long URL, not a way to make titles short. The model was trained to pick about six words, so under some 30 characters the best run that fits is often a fragment ("Server replays chats to" in 24, "Add a" in 12, "To" in 3). For a title that fits a sidebar, cut the full title on screen (CSS `text-overflow`): code points are not what a reader sees either, since a Han character is two cells wide and a Thai mark none. A title is at most six spaced words or twelve Han or kana characters whatever the limit.
+
 ### Anywhere else
 
-Port [SPEC.md](SPEC.md) (about 250 lines of code in each runtime above) and check it against `model/fixtures.json`.
+Port [SPEC.md](SPEC.md) (300 to 450 lines of code in each runtime above) and check it against `model/fixtures.json`.
 
 It names the chats in final, a native Claude Code client, from the message and from what Vision reads off its images.
 

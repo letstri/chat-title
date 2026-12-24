@@ -320,21 +320,60 @@ pub fn title(message: &str) -> String {
 /// A title for a chat from its first message and the text read off its images (by OCR, one
 /// string an image), or `""` when there are no words.
 pub fn title_with_images(message: &str, images: &[&str]) -> String {
+    title_with_options(message, images, &Options::default())
+}
+
+/// Settings for a title; the default is what [`title`] and [`title_with_images`] use. Build one
+/// from [`Options::new`], so that settings added later do not break your code.
+///
+/// ```
+/// let options = chat_title::Options::new().max_length(10);
+/// assert!(chat_title::title_with_options("fix the build on CI", &[], &options).chars().count() <= 10);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Options {
+    /// The most characters (Unicode code points) the title may have, spaces included; `None` is
+    /// no limit. The title is the best one that fits, never a cut word, or `""` when no word of
+    /// the chat is that short.
+    pub max_length: Option<usize>,
+}
+
+impl Options {
+    /// The default settings.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Options::max_length`].
+    pub fn max_length(mut self, characters: usize) -> Self {
+        self.max_length = Some(characters);
+        self
+    }
+}
+
+/// [`title_with_images`] with [`Options`].
+pub fn title_with_options(message: &str, images: &[&str], options: &Options) -> String {
     let m = model();
     let ws = words(message, images);
     if ws.is_empty() { return String::new(); }
     let s = run(m, &ws);
-    // The run of words costing at most max_cost (2 a spaced word, 1 a solo character) that scores highest.
-    let (mut best, mut top) = ((0, 1), s[0]);
+    let max_length = options.max_length.unwrap_or(usize::MAX);
+    let sizes: Vec<usize> = ws.iter().map(|w| w.core.chars().count()).collect();
+    // The run of words costing at most max_cost (2 a spaced word, 1 a solo character) and no
+    // longer than max_length that scores highest.
+    let (mut best, mut top) = (None, 0f32);
     for a in 0..s.len() {
-        let (mut sum, mut spent) = (0f32, 0);
+        let (mut sum, mut spent, mut length) = (0f32, 0, 0usize);
         for b in a..s.len() {
             spent += if m.solo(ws[b].core.chars().next().unwrap() as u32) { 1 } else { 2 };
-            if spent > m.max_cost || ws[b].source != ws[a].source { break; }
+            length = length.saturating_add(sizes[b] + (b > a && !ws[b].glued) as usize);
+            if spent > m.max_cost || length > max_length || ws[b].source != ws[a].source { break; }
             sum += s[b];
-            if sum > top { top = sum; best = (a, b + 1); }
+            if best.is_none() || sum > top { top = sum; best = Some((a, b + 1)); }
         }
     }
+    let Some(best) = best else { return String::new() };
     let mut out = String::new();
     for (k, w) in ws[best.0..best.1].iter().enumerate() {
         if k > 0 && !w.glued { out.push(' '); }

@@ -1,5 +1,6 @@
 """chat-title: names a chat from its first message. Pure Python, no dependencies (SPEC.md)."""
 import math
+import numbers
 import struct
 from importlib import resources
 
@@ -79,11 +80,22 @@ def scores(text, images=()):
     return [_dot(out_w, xt) + out_b for xt in x]
 
 
-def title(text, images=()):
+def title(text, images=(), *, max_length=None):
     """A title for a chat from its first message and the text read off its images (by OCR, one
-    string an image), or "" when there are no words."""
+    string an image), or "" when there are no words.
+
+    max_length is the most characters (Unicode code points) the title may have, spaces included;
+    None is no limit. The title is then the best one that fits, never a cut word, or "" when no
+    word of the chat is that short. A fraction acts as the whole number below it. A negative number or NaN raises ValueError, and anything but
+    a number TypeError."""
+    if max_length is not None:
+        if isinstance(max_length, bool) or not isinstance(max_length, numbers.Real):
+            raise TypeError("chat-title: max_length must be a number")
+        if not max_length >= 0:
+            raise ValueError("chat-title: max_length must be 0 or more")
     tables = _load()[5]
     ws = words(text, images)
     if not ws:
         return ""
-    return render(ws, *best_run(scores(text, images), ws, tables), tables)
+    run = best_run(scores(text, images), ws, tables, max_length)
+    return render(ws, *run, tables) if run else ""

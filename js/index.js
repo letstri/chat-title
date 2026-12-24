@@ -233,28 +233,61 @@ export function scores(text, images = []) {
 /**
  * A title for a chat from its first message and the text read off its images (by OCR, one string
  * an image), or "" when there are no words.
+ *
+ * `options.maxLength` is the most characters (Unicode code points) the title may have, spaces
+ * included. The title is then the best one that fits, never a cut word, or "" when no word of the
+ * chat is that short. Settings may also come in place of the images: `title(text, options)`.
  */
-export function title(text, images = []) {
+export function title(text, images = [], options) {
   const m = load();
-  if (images == null) images = [];
+  // title(text, options): settings in place of the images.
+  if (plain(images)) {
+    if (options !== undefined) throw new TypeError("chat-title: settings come last, after the images");
+    [images, options] = [[], images];
+  }
+  const maxLength = limit(options);
   const ws = words(text, images);
   if (!ws.length) return "";
+  const sizes = ws.map((w) => Array.from(w.core).length);
   const s = run(m, ws);
-  // The run of words from one source costing at most maxCost (2 a spaced word, 1 a solo character) that scores highest.
-  let best = [0, 1], top = s[0];
+  // The run of words from one source costing at most maxCost (2 a spaced word, 1 a solo character)
+  // and no longer than maxLength that scores highest.
+  let best = null, top = 0;
   for (let a = 0; a < s.length; a++) {
-    let sum = 0, spent = 0;
+    let sum = 0, spent = 0, length = 0;
     for (let b = a; b < s.length; b++) {
       spent += within(m.solo, ws[b].core.codePointAt(0)) ? 1 : 2;
-      if (spent > m.maxCost || ws[b].source !== ws[a].source) break;
+      length += sizes[b] + (b > a && !ws[b].glued ? 1 : 0);
+      if (spent > m.maxCost || length > maxLength || ws[b].source !== ws[a].source) break;
       sum += s[b];
-      if (sum > top) { top = sum; best = [a, b + 1]; }
+      if (!best || sum > top) { top = sum; best = [a, b + 1]; }
     }
   }
+  if (!best) return "";
   const t = ws.slice(best[0], best[1]).map((w, k) => (k === 0 || w.glued ? w.core : " " + w.core)).join("");
   if (!raisedFirst(m, ws[best[0]].core)) return t;
   const first = t.codePointAt(0);
   return String.fromCodePoint(m.upper.get(first)) + t.slice(first > 0xffff ? 2 : 1);
+}
+
+const SETTINGS = ["maxLength"];
+/** Whether `x` is an object written as `{ ... }`, which is how settings are passed. */
+const plain = (x) => x != null && typeof x === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(x));
+
+/**
+ * The `maxLength` of `options`, Infinity when there is none. Settings that are not an object, a
+ * setting this version does not know (a misspelt one), or a max length that is not a length throw,
+ * so none is ever silently ignored.
+ */
+function limit(options) {
+  if (options == null) return Infinity;
+  if (!plain(options)) throw new TypeError("chat-title: settings must be an object");
+  for (const key of Object.keys(options)) if (!SETTINGS.includes(key)) throw new TypeError(`chat-title: unknown setting "${key}"`);
+  const n = options.maxLength;
+  if (n == null) return Infinity;
+  if (typeof n !== "number") throw new TypeError("chat-title: maxLength must be a number");
+  if (!(n >= 0)) throw new RangeError("chat-title: maxLength must be 0 or more");
+  return n;
 }
 
 /**

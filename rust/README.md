@@ -4,7 +4,7 @@ A tiny model that names a chat from its first message, in any language, and from
 
 ```toml
 [dependencies]
-chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.4.1" }
+chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.5.0" }
 ```
 
 ```rust
@@ -17,6 +17,11 @@ fn main() {
     assert_eq!(chat_title::title_with_images("", &[terminal]), "RollupError Could not resolve");
 
     assert_eq!(chat_title::title("  ...  "), ""); // no words: fall back to your own title
+
+    // Settings: a cap of 24 characters, never a cut word.
+    let options = chat_title::Options::new().max_length(24);
+    let short = chat_title::title_with_options("чому не відкривається модалка після логіну? глянь LoginForm.tsx", &[], &options);
+    assert_eq!(short, "Не відкривається модалка");
 }
 ```
 

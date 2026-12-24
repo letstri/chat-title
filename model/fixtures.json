@@ -7,6 +7,32 @@
    3.3756,
    2.0803,
    7.2017
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Fix"
+   },
+   {
+    "max_length": 6,
+    "title": "Build"
+   },
+   {
+    "max_length": 12,
+    "title": "The build"
+   },
+   {
+    "max_length": 24,
+    "title": "Fix the build"
+   }
   ]
  },
  {
@@ -23,6 +49,32 @@
    -1.8606,
    -1.9023,
    -4.1541
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "В"
+   },
+   {
+    "max_length": 3,
+    "title": "В"
+   },
+   {
+    "max_length": 6,
+    "title": "Тему в"
+   },
+   {
+    "max_length": 12,
+    "title": "Темну тему в"
+   },
+   {
+    "max_length": 24,
+    "title": "Додай темну тему в"
+   }
   ]
  },
  {
@@ -50,6 +102,32 @@
    -7.1737,
    -7.0095,
    -5.6221
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "A"
+   },
+   {
+    "max_length": 3,
+    "title": "Add"
+   },
+   {
+    "max_length": 6,
+    "title": "Add a"
+   },
+   {
+    "max_length": 12,
+    "title": "Add a"
+   },
+   {
+    "max_length": 24,
+    "title": "Add a Settings page to"
+   }
   ]
  },
  {
@@ -66,6 +144,32 @@
    2.2876,
    2.1787,
    -1.9574
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Не"
+   },
+   {
+    "max_length": 6,
+    "title": "Не"
+   },
+   {
+    "max_length": 12,
+    "title": "Не працює на"
+   },
+   {
+    "max_length": 24,
+    "title": "Зберегти не працює на"
+   }
   ]
  },
  {
@@ -91,6 +195,32 @@
    -1.2441,
    -1.1392,
    -4.1051
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "A"
+   },
+   {
+    "max_length": 3,
+    "title": "PR"
+   },
+   {
+    "max_length": 6,
+    "title": "PR #42"
+   },
+   {
+    "max_length": 12,
+    "title": "GitHub PR"
+   },
+   {
+    "max_length": 24,
+    "title": "Review GitHub PR #42 of"
+   }
   ]
  },
  {
@@ -106,6 +236,32 @@
    3.6438,
    -3.8219,
    -3.4689
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Не"
+   },
+   {
+    "max_length": 6,
+    "title": "Після"
+   },
+   {
+    "max_length": 12,
+    "title": "Після логіну"
+   },
+   {
+    "max_length": 24,
+    "title": "Не відкривається модалка"
+   }
   ]
  },
  {
@@ -124,6 +280,28 @@
    2.6479,
    0.0261,
    2.3565
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "To"
+   },
+   {
+    "max_length": 6,
+    "title": "Chats"
+   },
+   {
+    "max_length": 24,
+    "title": "Server replays chats to"
+   }
   ]
  },
  {
@@ -138,6 +316,28 @@
    3.7744,
    2.9059,
    2.5168
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "В"
+   },
+   {
+    "max_length": 3,
+    "title": "В"
+   },
+   {
+    "max_length": 6,
+    "title": "Оплати"
+   },
+   {
+    "max_length": 12,
+    "title": "В окремий"
+   }
   ]
  },
  {
@@ -160,6 +360,32 @@
    -8.1247,
    -6.1314,
    -5.7625
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Add"
+   },
+   {
+    "max_length": 6,
+    "title": "Add an"
+   },
+   {
+    "max_length": 12,
+    "title": "Table to add"
+   },
+   {
+    "max_length": 24,
+    "title": "To add an archived_at"
+   }
   ]
  },
  {
@@ -168,13 +394,65 @@
   "title": "Hi",
   "scores": [
    2.7684
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Hi"
+   },
+   {
+    "max_length": 6,
+    "title": "Hi"
+   },
+   {
+    "max_length": 12,
+    "title": "Hi"
+   },
+   {
+    "max_length": 24,
+    "title": "Hi"
+   }
   ]
  },
  {
   "text": "  ...  ",
   "images": [],
   "title": "",
-  "scores": []
+  "scores": [],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": ""
+   },
+   {
+    "max_length": 6,
+    "title": ""
+   },
+   {
+    "max_length": 12,
+    "title": ""
+   },
+   {
+    "max_length": 24,
+    "title": ""
+   }
+  ]
  },
  {
   "text": "登录页面在手机上显示不正常，帮我修复一下CSS",
@@ -201,6 +479,32 @@
    -4.1162,
    -3.3021,
    -0.7106
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "示"
+   },
+   {
+    "max_length": 3,
+    "title": "上显示"
+   },
+   {
+    "max_length": 6,
+    "title": "机上显示不正"
+   },
+   {
+    "max_length": 12,
+    "title": "手机上显示不正常"
+   },
+   {
+    "max_length": 24,
+    "title": "手机上显示不正常"
+   }
   ]
  },
  {
@@ -233,6 +537,32 @@
    -1.1825,
    -0.9061,
    -1.4582
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "応"
+   },
+   {
+    "max_length": 3,
+    "title": "が反応"
+   },
+   {
+    "max_length": 6,
+    "title": "ボタンが反応"
+   },
+   {
+    "max_length": 12,
+    "title": "グイン画面でボタンが反応"
+   },
+   {
+    "max_length": 24,
+    "title": "グイン画面でボタンが反応"
+   }
   ]
  },
  {
@@ -246,6 +576,32 @@
    3.6737,
    1.5343,
    -0.9341
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "버튼이"
+   },
+   {
+    "max_length": 6,
+    "title": "버튼이"
+   },
+   {
+    "max_length": 12,
+    "title": "버튼이 작동하지 않아요"
+   },
+   {
+    "max_length": 24,
+    "title": "로그인 페이지에서 버튼이 작동하지 않아요"
+   }
   ]
  },
  {
@@ -262,6 +618,32 @@
    1.1947,
    3.7307,
    3.4263
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Zu"
+   },
+   {
+    "max_length": 6,
+    "title": "Zu den"
+   },
+   {
+    "max_length": 12,
+    "title": "Dark Mode zu"
+   },
+   {
+    "max_length": 24,
+    "title": "Dark Mode zu den"
+   }
   ]
  },
  {
@@ -279,6 +661,32 @@
    1.4843,
    -2.111,
    -1.089
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "De"
+   },
+   {
+    "max_length": 6,
+    "title": "Error"
+   },
+   {
+    "max_length": 12,
+    "title": "El error de"
+   },
+   {
+    "max_length": 24,
+    "title": "El error de validación"
+   }
   ]
  },
  {
@@ -292,6 +700,32 @@
    -1.4197,
    -2.108,
    1.8533
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "أضف"
+   },
+   {
+    "max_length": 6,
+    "title": "وضعًا"
+   },
+   {
+    "max_length": 12,
+    "title": "أضف وضعًا"
+   },
+   {
+    "max_length": 24,
+    "title": "أضف وضعًا داكنًا"
+   }
   ]
  },
  {
@@ -311,6 +745,32 @@
    -1.7938,
    -0.7915,
    -0.4802
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "कर"
+   },
+   {
+    "max_length": 6,
+    "title": "कर रहा"
+   },
+   {
+    "max_length": 12,
+    "title": "काम नहीं कर"
+   },
+   {
+    "max_length": 24,
+    "title": "बटन काम नहीं कर रहा है"
+   }
   ]
  },
  {
@@ -320,6 +780,32 @@
   "scores": [
    2.4968,
    5.7193
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": ""
+   },
+   {
+    "max_length": 6,
+    "title": ""
+   },
+   {
+    "max_length": 12,
+    "title": "ปุ่มกดไม่ได้"
+   },
+   {
+    "max_length": 24,
+    "title": "ปุ่มกดไม่ได้"
+   }
   ]
  },
  {
@@ -335,6 +821,32 @@
    -0.647,
    -1.5185,
    -2.0605
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Για"
+   },
+   {
+    "max_length": 6,
+    "title": "Κενό"
+   },
+   {
+    "max_length": 12,
+    "title": "Για κενό"
+   },
+   {
+    "max_length": 24,
+    "title": "Πρόσθεσε έλεγχο για κενό"
+   }
   ]
  },
  {
@@ -363,6 +875,32 @@
    -5.6675,
    -4.4575,
    -2.1227
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Of"
+   },
+   {
+    "max_length": 6,
+    "title": "Cannot"
+   },
+   {
+    "max_length": 12,
+    "title": "Cannot read"
+   },
+   {
+    "max_length": 24,
+    "title": "Cannot read properties"
+   }
   ]
  },
  {
@@ -396,6 +934,32 @@
    -5.3618,
    -3.7031,
    -3.5467
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Was"
+   },
+   {
+    "max_length": 6,
+    "title": "Card"
+   },
+   {
+    "max_length": 12,
+    "title": "Card was"
+   },
+   {
+    "max_length": 24,
+    "title": "Failed Your card was"
+   }
   ]
  },
  {
@@ -419,6 +983,32 @@
    -7.3923,
    -7.8061,
    -6.0225
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "На"
+   },
+   {
+    "max_length": 6,
+    "title": "На цій"
+   },
+   {
+    "max_length": 12,
+    "title": "Відступи на"
+   },
+   {
+    "max_length": 24,
+    "title": "Поправ відступи на цій"
+   }
   ]
  },
  {
@@ -444,6 +1034,28 @@
    -0.4035,
    -3.846,
    -5.7308
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "$"
+   },
+   {
+    "max_length": 3,
+    "title": "Not"
+   },
+   {
+    "max_length": 6,
+    "title": "Could"
+   },
+   {
+    "max_length": 12,
+    "title": "Could not"
+   }
   ]
  },
  {
@@ -458,6 +1070,32 @@
    2.1126,
    -0.6251,
    1.8913
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Off"
+   },
+   {
+    "max_length": 6,
+    "title": "Is off"
+   },
+   {
+    "max_length": 12,
+    "title": "Is off after"
+   },
+   {
+    "max_length": 24,
+    "title": "iPhone layout is off"
+   }
   ]
  },
  {
@@ -471,6 +1109,32 @@
    2.0792,
    4.3335,
    2.5973
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Npm"
+   },
+   {
+    "max_length": 6,
+    "title": "Npm"
+   },
+   {
+    "max_length": 12,
+    "title": "Npm install"
+   },
+   {
+    "max_length": 24,
+    "title": "Broken after npm install"
+   }
   ]
  },
  {
@@ -482,6 +1146,32 @@
    2.0634,
    6.7611,
    4.4657
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Now"
+   },
+   {
+    "max_length": 6,
+    "title": "Build"
+   },
+   {
+    "max_length": 12,
+    "title": "Build now"
+   },
+   {
+    "max_length": 24,
+    "title": "Fix the build now"
+   }
   ]
  },
  {
@@ -497,6 +1187,212 @@
    -0.2164,
    -1.5379,
    2.8755
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Too"
+   },
+   {
+    "max_length": 6,
+    "title": "Slow"
+   },
+   {
+    "max_length": 12,
+    "title": "Are too slow"
+   },
+   {
+    "max_length": 24,
+    "title": "Timings are too slow"
+   }
+  ]
+ },
+ {
+  "text": "[Image #1] ",
+  "images": [],
+  "title": "Image",
+  "scores": [
+   -2.4591,
+   -2.5623
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "#1"
+   },
+   {
+    "max_length": 6,
+    "title": "Image"
+   },
+   {
+    "max_length": 12,
+    "title": "Image"
+   },
+   {
+    "max_length": 24,
+    "title": "Image"
+   }
+  ]
+ },
+ {
+  "text": "I want to do it in a way that is ok",
+  "images": [],
+  "title": "Way that",
+  "scores": [
+   -1.2405,
+   -2.1422,
+   -0.6174,
+   0.7293,
+   0.0215,
+   -1.0676,
+   -1.2752,
+   1.2054,
+   0.7265,
+   -0.5122,
+   -0.101
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "Way"
+   },
+   {
+    "max_length": 6,
+    "title": "Way"
+   },
+   {
+    "max_length": 12,
+    "title": "Way that"
+   },
+   {
+    "max_length": 24,
+    "title": "Way that"
+   }
+  ]
+ },
+ {
+  "text": "𐐨𐐩𐐪",
+  "images": [],
+  "title": "𐐀𐐩𐐪",
+  "scores": [
+   -0.3001
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": ""
+   },
+   {
+    "max_length": 3,
+    "title": "𐐀𐐩𐐪"
+   },
+   {
+    "max_length": 6,
+    "title": "𐐀𐐩𐐪"
+   },
+   {
+    "max_length": 12,
+    "title": "𐐀𐐩𐐪"
+   },
+   {
+    "max_length": 24,
+    "title": "𐐀𐐩𐐪"
+   }
+  ]
+ },
+ {
+  "text": "日本語text",
+  "images": [],
+  "title": "日本語text",
+  "scores": [
+   3.4832,
+   3.051,
+   5.741,
+   5.9396
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "語"
+   },
+   {
+    "max_length": 3,
+    "title": "日本語"
+   },
+   {
+    "max_length": 6,
+    "title": "本語text"
+   },
+   {
+    "max_length": 12,
+    "title": "日本語text"
+   },
+   {
+    "max_length": 24,
+    "title": "日本語text"
+   }
+  ]
+ },
+ {
+  "text": "😀",
+  "images": [],
+  "title": "😀",
+  "scores": [
+   0.4924
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "😀"
+   },
+   {
+    "max_length": 3,
+    "title": "😀"
+   },
+   {
+    "max_length": 6,
+    "title": "😀"
+   },
+   {
+    "max_length": 12,
+    "title": "😀"
+   },
+   {
+    "max_length": 24,
+    "title": "😀"
+   }
   ]
  },
  {
@@ -552,6 +1448,32 @@
    -3.1933,
    -0.5221,
    -0.139
+  ],
+  "settings": [
+   {
+    "max_length": 0,
+    "title": ""
+   },
+   {
+    "max_length": 1,
+    "title": "ロ"
+   },
+   {
+    "max_length": 3,
+    "title": "ログイ"
+   },
+   {
+    "max_length": 6,
+    "title": "ログイ"
+   },
+   {
+    "max_length": 12,
+    "title": "ログイ"
+   },
+   {
+    "max_length": 24,
+    "title": "ログイ"
+   }
   ]
  }
 ]

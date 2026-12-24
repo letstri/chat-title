@@ -388,21 +388,39 @@ pub fn scores(ws: Vec<Word>) -> Vec<f32> {
     out
 }
 
-/// The run of words from one source costing at most MAX_COST whose scores add up highest, as
-/// (first, end).
-priv fn best_run(s: Vec<f32>, ws: Vec<Word>) -> (u64, u64) {
-    let best: (u64, u64) = (0, 1)
-    let top = s[0]
+/// Settings for a title; `Options {}` is what `of` and `with_images` use.
+@derive(Copy)
+pub struct Options {
+    /// The most characters (Unicode code points) the title may have, spaces included; `.None` is
+    /// no limit. The title is the best one that fits, never a cut word, or "" when no word of the
+    /// chat is that short.
+    max_length: Option<u64> = .None,
+}
+
+priv fn char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// The run of words from one source costing at most MAX_COST and no longer than `max_length`
+/// whose scores add up highest, as (first, end); `.None` when not even one word is that short.
+priv fn best_run(s: Vec<f32>, ws: Vec<Word>, max_length: Option<u64>) -> Option<(u64, u64)> {
+    let best: Option<(u64, u64)> = .None
+    let top: f32 = 0.0
     for a in 0..s.len() {
         let sum: f32 = 0.0
         let spent: u64 = 0
+        let length: u64 = 0
         for b in a..s.len() {
             spent += if is_solo(first_char(ws[b].core)) { 1 } else { 2 }
+            length += char_count(ws[b].core) + (if b > a && !ws[b].glued { 1 } else { 0 })
             if spent > MAX_COST || ws[b].source != ws[a].source { break }
+            if max_length is .Some(most) && length > most { break }
             sum += s[b]
-            if sum > top {
+            if best.is_none() || sum > top {
                 top = sum
-                best = (a, b + 1)
+                best = .Some((a, b + 1))
             }
         }
     }
@@ -410,14 +428,17 @@ priv fn best_run(s: Vec<f32>, ws: Vec<Word>) -> (u64, u64) {
 }
 
 /// A title for a chat from its first message, or "" for a message with no words.
-pub fn of(text: str) -> str { with_images(text, []) }
+pub fn of(text: str) -> str { with_options(text, [], Options {}) }
 
 /// A title for a chat from its first message and the text read off its images (by OCR, one
 /// string an image), or "" when there are no words.
-pub fn with_images(text: str, images: Vec<str>) -> str {
+pub fn with_images(text: str, images: Vec<str>) -> str { with_options(text, images, Options {}) }
+
+/// `with_images` with `Options`.
+pub fn with_options(text: str, images: Vec<str>, options: Options) -> str {
     let ws = words(text, images)
     if ws.is_empty() { return "" }
-    let (a, z) = best_run(scores(ws), ws)
+    let (a, z) = best_run(scores(ws), ws, options.max_length) ?? return ""
     let s = ""
     for k in a..z {
         if k > a && !ws[k].glued { s.push(" ") }

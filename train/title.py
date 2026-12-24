@@ -14,7 +14,7 @@ few messages, which every runtime's tests check), and the copies the runtimes sh
 import base64, collections, glob, json, os, random, struct, sys
 import torch, torch.nn as nn
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python", "chat_title"))
-from features import tokens, words, features, render, best_run, build_tables, pack_tables, ROWS, FEATURES, MAX_TOKENS, MAX_IMAGE_TOKENS, MAX_COST
+from features import tokens, words, features, render, best_run, runs, build_tables, pack_tables, ROWS, FEATURES, MAX_TOKENS, MAX_IMAGE_TOKENS, MAX_COST
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 T = build_tables()
@@ -225,7 +225,8 @@ def export(model):
             text, images = case if isinstance(case, tuple) else (case, [])
             ws = words(text, images, T)
             sc = model(*batch([(features(ws, T), [0] * len(ws))])[::2])[0].tolist() if ws else []
-            cases.append({'text': text, 'images': images, 'title': render(ws, *best_run(sc, ws, T), T) if ws else '', 'scores': [round(x, 4) for x in sc]})
+            cases.append({'text': text, 'images': images, 'title': render(ws, *best_run(sc, ws, T), T) if ws else '', 'scores': [round(x, 4) for x in sc],
+                          'settings': [{'max_length': n, 'title': limited(ws, sc, n)} for n in LIMITS if margin(sc, ws, n) >= 0.05]})
             if ws and margin(sc, ws) < 0.05: print('warning: a near tie in', repr(text))
     json.dump(cases, open(f'{ROOT}/model/fixtures.json', 'w'), ensure_ascii=False, indent=1)
     with open(f'{ROOT}/title_tests.blood', 'w') as f:
@@ -235,24 +236,39 @@ def export(model):
         for c in cases:
             if not c['scores']: continue
             f.write(f'    near(scores(words({json.dumps(c["text"], ensure_ascii=False)}, {blood_list(c["images"])})), [{", ".join(repr(float(x)) for x in c["scores"])}])\n')
+        # A test for each setting, so none runs longer than the test timeout.
+        for n in LIMITS:
+            f.write(f'}}\n\ntest "the title model keeps to a max length of {n}" {{\n')
+            for c in cases:
+                for want in [s['title'] for s in c['settings'] if s['max_length'] == n]:
+                    f.write(f'    assert with_options({json.dumps(c["text"], ensure_ascii=False)}, {blood_list(c["images"])}, Options {{ max_length: .Some({n}) }}) == {json.dumps(want, ensure_ascii=False)}\n')
+        f.write('}\n\ntest "the title model has no max length unless told" {\n')
+        for k, c in enumerate(cases):
+            none = ('Options {}', 'Options { max_length: .None }', 'Options { max_length: .Some(18446744073709551615) }')[k % 3]
+            f.write(f'    assert with_options({json.dumps(c["text"], ensure_ascii=False)}, {blood_list(c["images"])}, {none}) == {json.dumps(c["title"], ensure_ascii=False)}\n')
         f.write('}\n\npriv fn near(got: Vec<f32>, want: [f32]) {\n    assert got.len() == want.len()\n    for i in 0..got.len() { assert std.f32.abs(got[i] - want[i]) < 0.002 }\n}\n')
+
+
+# The max lengths (the max_length setting) the fixtures also give each message's title for, but
+# for those where the best run is a near tie, which float differences could flip.
+LIMITS = [0, 1, 3, 6, 12, 24]
+
+
+def limited(ws, sc, n):
+    """The title of at most `n` characters, or '' when no word is that short."""
+    run = best_run(sc, ws, T, n) if ws else None
+    return render(ws, *run, T) if run else ''
 
 
 def blood_list(xs):
     return '[' + ', '.join(json.dumps(x, ensure_ascii=False) for x in xs) + ']'
 
 
-def margin(s, words):
-    """How far the best run's score is above the next best, so float differences cannot flip it."""
-    runs = []
-    for a in range(len(s)):
-        spent = total = 0
-        for b in range(a, len(s)):
-            spent += 1 if T.is_solo(ord(words[b][0][0])) else 2
-            if spent > MAX_COST or words[b][5] != words[a][5]: break
-            total += s[b]; runs.append(total)
-    runs.sort(reverse=True)
-    return runs[0] - runs[1] if len(runs) > 1 else 1.0
+def margin(s, words, max_length=None):
+    """How far the best run's score is above the next best, so float differences cannot flip it;
+    with max_length, among the runs that short."""
+    sums = sorted((total for _, _, total in runs(s, words, T, max_length)), reverse=True)
+    return sums[0] - sums[1] if len(sums) > 1 else 1.0
 
 
 PARITY = [
@@ -284,6 +300,11 @@ PARITY = [
     'package.json is broken after npm install',
     '\ufefffix the\u200b build\u202e now',
     'µs timings are too slow in the profiler',
+    '[Image #1] ',
+    'I want to do it in a way that is ok',
+    '𐐨𐐩𐐪',
+    '日本語text',
+    '😀',
     ('[Image #1] [Image #2]', ['ログイン\nメールアドレス\nパスワード\nログインできません。もう一度お試しください。', 'Console\n401 Unauthorized POST /api/session']),
 ]
 

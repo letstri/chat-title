@@ -1,5 +1,7 @@
 //! Checks the Rust inference against what the int8 model in PyTorch gives (model/fixtures.json).
 
+use chat_title::Options;
+
 #[test]
 fn matches_the_int8_model_in_pytorch() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../model/fixtures.json");
@@ -13,6 +15,16 @@ fn matches_the_int8_model_in_pytorch() {
         assert_eq!(scores.len(), c["scores"].as_array().unwrap().len(), "{text}");
         for (got, want) in scores.iter().zip(c["scores"].as_array().unwrap()) {
             assert!((got - want.as_f64().unwrap() as f32).abs() < 2e-3, "{text}: {got} vs {want}");
+        }
+        let plain = chat_title::title_with_images(text, &images);
+        for none in [Options::new(), Options::default(), Options::new().max_length(1000), Options::new().max_length(usize::MAX)] {
+            assert_eq!(chat_title::title_with_options(text, &images, &none), plain, "{text}");
+        }
+        for setting in c["settings"].as_array().unwrap() {
+            let max_length = setting["max_length"].as_u64().unwrap() as usize;
+            let got = chat_title::title_with_options(text, &images, &Options::new().max_length(max_length));
+            assert_eq!(got, setting["title"].as_str().unwrap(), "{text} in {max_length}");
+            assert!(got.chars().count() <= max_length);
         }
     }
 }
