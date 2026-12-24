@@ -31,8 +31,16 @@ class Parity(unittest.TestCase):
 
     def test_a_min_length_no_title_reaches_gives_the_longest_one(self):
         self.assertEqual(title("fix the build", min_length=100), "Fix the build")
-        self.assertEqual(title("fix the build", min_length=100, max_length=9), "The build")
+        self.assertEqual(title("fix the build", min_length=100, max_length=9), "Fix build")
         self.assertEqual(title("  ...  ", min_length=5), "")
+
+    def test_names_a_chat_by_its_files_only_when_nothing_else_can(self):
+        self.assertEqual(title("", files=["", "orders.csv"]), "orders.csv")
+        self.assertEqual(title("fix the build", files=["orders.csv"]), "Fix the build")
+
+    def test_names_bare_sql_and_hides_secrets(self):
+        self.assertEqual(title("SELECT country, SUM(amount) FROM payments GROUP BY country"), "SUM(amount) FROM payments BY country")
+        self.assertNotIn("hunter2", title("use postgres://admin:hunter2@db.example.com/orders to connect"))
 
     def test_refuses_a_length_that_is_not_one(self):
         with self.assertRaises(ValueError): title("fix the build", min_length=-1)

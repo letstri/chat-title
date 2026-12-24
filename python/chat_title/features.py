@@ -12,6 +12,12 @@ MAX_IMAGE_TOKENS = 64
 # A title is the best run of words costing at most MAX_COST: a word written with spaces costs 2,
 # a character of a script written without them (a Han character, a kana) costs 1.
 MAX_COST = 16
+# How many words a title may leave out from between its own when it has a max length to fit.
+MAX_SKIP = 4
+# Words a title may not leave out: without them it says the opposite.
+NEGATIONS = frozenset("no not never without cannot nor none не ні без ніколи немає нема нет ни никогда нельзя nie bez nigdy není nikdy nicht kein keine keinen ohne niet geen zonder nooit pas sans jamais ne sin nunca não sem non senza mai nu fără nem nélkül inte utan aldrig ei ilman δεν χωρίς değil olmadan لا لم ليس بدون לא בלי نه नहीं बिना না نہیں không ไม่ tidak tanpa bukan hindi hakuna bila".split())
+# From this max length on, a title leaves nothing out and the model is not told of the limit.
+ROOMY = 60
 
 STRIP = set(ord(c) for c in '.,:;!?()[]{}"\'«»“”‘’*`<>')
 BLANKS = {9, 10, 13, 32, 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000} | set(range(0x2000, 0x200B))
@@ -36,8 +42,9 @@ OFF_SENT = OFF_LINE + 2
 OFF_GLUE = OFF_SENT + 4
 OFF_SOURCE = OFF_GLUE + 2
 OFF_SAYS = OFF_SOURCE + 2
-ROWS = OFF_SAYS + 7
-FEATURES = 13
+OFF_LIMIT = OFF_SAYS + 7
+ROWS = OFF_LIMIT + 7
+FEATURES = 14
 
 
 class Tables:
@@ -185,11 +192,42 @@ def marker(core):
     return core == 'Image' or (core[0] == '#' and len(core) > 1 and all('0' <= c <= '9' for c in core[1:]))
 
 
-def features(ws, t):
+# How keys and tokens start, in small letters.
+KEYS = ('sk-', 'sk_', 'pk_', 'rk_', 'ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_', 'github_pat_', 'glpat-', 'xox', 'akia', 'asia', 'eyj', 'aiza', 'npm_', 'whsec_', 'hf_')
+PASSWORDS = ('password', 'passwd', 'pwd', 'пароль')
+SECRETS = PASSWORDS + ('secret', 'token', 'apikey', 'api_key', 'api-key', 'access_key')
+
+
+def secret(ws, k, t):
+    """Whether the k-th word looks like a secret, which no title may hold: a URL with a user in
+    it, a known kind of key, a long random string, or what follows `password:` or `token=`."""
+    low = ''.join(chr(t.lower.get(ord(c), ord(c))) for c in ws[k][0])
+    digits = sum('0' <= c <= '9' for c in low)
+    if '://' in low and '@' in low.split('://', 1)[1]: return True
+    if len(low) >= 16 and digits and low.startswith(KEYS): return True
+    run = found = 0
+    for c in low:
+        run, found = (run + 1, found + ('0' <= c <= '9')) if 'a' <= c <= 'z' or '0' <= c <= '9' else (0, 0)
+        if run >= 20 and 3 <= found < run: return True
+    for mark in '=:':
+        at = low.find(mark)
+        if at > 0 and at + 1 < len(low) and low[:at].endswith(SECRETS): return True
+    if k and ws[k - 1][5] == ws[k][5] and ws[k - 1][2][:1] in (':', '='):
+        before = ''.join(chr(t.lower.get(ord(c), ord(c))) for c in ws[k - 1][0])
+        return before.endswith(PASSWORDS) or (digits > 0 and before.endswith(SECRETS))
+    return False
+
+
+def says(ws):
+    """How many words the message has that are not attachment markers."""
+    return sum(1 for w in ws if w[5] == 0 and not marker(w[0]))
+
+
+def features(ws, t, max_length=None):
     """FEATURES rows of the table for each of words(); position and sentences count afresh in
-    each source. Every word also knows how much the message says: its words that are not
-    attachment markers."""
-    says = OFF_SAYS + bucket(sum(1 for w in ws if w[5] == 0 and not marker(w[0])), [1, 2, 3, 4, 6, 9])
+    each source. Every word also knows how much the message says, and how long the title may be."""
+    said = OFF_SAYS + bucket(says(ws), [1, 2, 3, 4, 6, 9])
+    limit = OFF_LIMIT + (6 if max_length is None else bucket(max_length, [16, 21, 26, 32, 40, ROOMY]))
     rows, sent, pos, source = [], 0, 0, 0
     for core, lead, trail, nl, glued, src in ws:
         if src != source: sent, pos, source = 0, 0, src
@@ -215,7 +253,8 @@ def features(ws, t):
             OFF_SENT + min(sent, 3),
             OFF_GLUE + (1 if glued else 0),
             OFF_SOURCE + (1 if src else 0),
-            says,
+            said,
+            limit,
         ])
         if trail and MARKS.get(ord(trail[-1]), 0) in (2, 3, 5, 6): sent += 1
         pos += 1
@@ -226,40 +265,58 @@ def cost(word, t):
     return 1 if t.is_solo(ord(word[0][0])) else 2
 
 
-def runs(scores, words, t, max_length=None, min_length=None):
-    """Every run of words a title may be, as (start, end, sum of scores), in scan order: words of
-    one source costing at most MAX_COST and, with max_length, whose title has at most that many
-    characters (the spaces between its words too). With min_length, only those with at least that
-    many, or only the longest ones when none has."""
-    out = []
-    for a in range(len(scores)):
-        total, spent, length = 0.0, 0, 0
-        for b in range(a, len(scores)):
-            spent += cost(words[b], t)
-            length += len(words[b][0]) + (1 if b > a and not words[b][4] else 0)
-            if spent > MAX_COST or words[b][5] != words[a][5]: break
-            if max_length is not None and length > max_length: break
-            total += scores[b]
-            out.append((a, b + 1, total, length))
-    floor = min(min_length or 0, max((r[3] for r in out), default=0))
-    return [r[:3] for r in out if r[3] >= floor]
+def negates(core, t):
+    low = ''.join(chr(t.lower.get(ord(c), ord(c))) for c in core)
+    return low in NEGATIONS or low.endswith(("n't", 'n’t'))
 
 
-def best_run(scores, words, t, max_length=None, min_length=None):
-    """(start, end) of the run of runs() whose scores add up highest: the first one to begin with,
-    replaced only by a strictly higher sum. None when there is no run, which only happens when
-    not even one word is as short as max_length."""
-    best, top = None, 0.0
-    for a, b, total in runs(scores, words, t, max_length, min_length):
-        if best is None or total > top: top, best = total, (a, b)
+def runs(keep, skip, words, t, max_length=None):
+    """Every title there may be, as (the words it keeps, the sum of its scores, its length), in
+    scan order. A title is words of one source, in order, costing at most MAX_COST, none of them a
+    secret. Without max_length they are consecutive. With it, it has at most that many characters
+    (the spaces between its words too) and, below ROOMY, may leave out up to MAX_SKIP words from
+    between its own, each for its `skip` score, but never a glued one, one of a solo script or one
+    that negates."""
+    out, n = [], len(words)
+    whole = max_length is None or max_length >= ROOMY
+    costs, bad = [cost(w, t) for w in words], [secret(words, k, t) for k in range(n)]
+    stays = [w[4] or c == 1 or negates(w[0], t) for w, c in zip(words, costs)]
+
+    def go(path, spent, length, total, skipped):
+        out.append((path, total, length))
+        for j in range(path[-1] + 1, n):
+            w = words[j]
+            if bad[j] or w[5] != words[path[0]][5]: return
+            if j == path[-1] + 1 or not w[4]:
+                size = length + len(w[0]) + (0 if w[4] else 1)
+                if spent + costs[j] <= MAX_COST and (max_length is None or size <= max_length):
+                    go(path + (j,), spent + costs[j], size, total + keep[j], skipped)
+            if whole or skipped == MAX_SKIP or stays[j]: return
+            total += skip[j]; skipped += 1
+
+    for a in range(n):
+        if not bad[a] and (max_length is None or len(words[a][0]) <= max_length): go((a,), costs[a], len(words[a][0]), keep[a], 0)
+    return out
+
+
+def best_run(keep, skip, words, t, max_length=None, min_length=None):
+    """The words of the title of runs() whose scores add up highest, the first of equals. With
+    min_length, one at least that long wins over any shorter, and a longer over a shorter below it.
+    None when there is no title at all."""
+    best, reach, top = None, -1, 0.0
+    for path, total, length in runs(keep, skip, words, t, max_length):
+        r = min(length, min_length or 0)
+        if r > reach or (r == reach and total > top): best, reach, top = path, r, total
     return best
 
 
-def render(words, a, b, t):
-    """The words joined as the message wrote them (a space unless glued), the first letter raised
+def render(words, path, t):
+    """The words as the message wrote them (a space unless glued), the first letter raised
     unless that would change what the first word means (raised_first)."""
-    s = ''.join((w[0] if k == a or w[4] else ' ' + w[0]) for k, w in enumerate(words[a:b], a))
-    if not s or not raised_first(words[a][0], t): return s
+    s = ''
+    for k in path:
+        s += ('' if k == path[0] or words[k][4] else ' ') + words[k][0]
+    if not raised_first(words[path[0]][0], t): return s
     return chr(t.upper[ord(s[0])]) + s[1:]
 
 

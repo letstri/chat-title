@@ -7,14 +7,20 @@ namespace chat_title
 // spaces come from Unicode tables stored with the weights (TITLE_TABLES).
 
 /// Width of every vector in the model.
-priv const D: u64 = 32
-priv const LAYERS: u64 = 2
+priv const D: u64 = 64
+priv const LAYERS: u64 = 3
 /// Words of a message the model reads, and words of the text of its images after them.
 priv const MAX_TOKENS: u64 = 96
 priv const MAX_IMAGE_TOKENS: u64 = 64
 /// The most a title costs: a spaced word costs 2, a solo character (Han, kana) 1.
 priv const MAX_COST: u64 = 16
-priv const FEATURES: u64 = 13
+/// How many words a title may leave out from between its own when it has a max length to fit.
+priv const MAX_SKIP: u64 = 4
+/// Words a title may not leave out: without them it says the opposite.
+priv const NEGATIONS: str = " no not never without cannot nor none не ні без ніколи немає нема нет ни никогда нельзя nie bez nigdy není nikdy nicht kein keine keinen ohne niet geen zonder nooit pas sans jamais ne sin nunca não sem non senza mai nu fără nem nélkül inte utan aldrig ei ilman δεν χωρίς değil olmadan لا لم ليس بدون לא בלי نه नहीं बिना না نہیں không ไม่ tidak tanpa bukan hindi hakuna bila "
+/// From this max length on, a title leaves nothing out and the model is not told of the limit.
+priv const ROOMY: u64 = 60
+priv const FEATURES: u64 = 14
 
 priv const WORD: u64 = 4096
 priv const PRE: u64 = 1024
@@ -31,7 +37,12 @@ priv const OFF_SENT: u64 = 6245
 priv const OFF_GLUE: u64 = 6249
 priv const OFF_SOURCE: u64 = 6251
 priv const OFF_SAYS: u64 = 6253
-priv const ROWS: u64 = 6260
+priv const OFF_LIMIT: u64 = 6260
+priv const ROWS: u64 = 6267
+/// How keys and tokens start, in small letters.
+priv const KEYS: [str; 19] = ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xox", "akia", "asia", "eyj", "aiza", "npm_", "whsec_", "hf_"]
+priv const PASSWORDS: [str; 4] = ["password", "passwd", "pwd", "пароль"]
+priv const SECRETS: [str; 6] = ["secret", "token", "apikey", "api_key", "api-key", "access_key"]
 
 /// One word: its text without the punctuation around it, the marks before and after it, whether
 /// it starts a line, whether it follows the word before with no blank, and where it comes from
@@ -104,9 +115,14 @@ priv fn blank(c: u32) -> bool {
     c <= 32 || c == 0x7F || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200F) || (c >= 0x2028 && c <= 0x202F) || c == 0x205F || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x2069) || c == 0x3000 || c == 0xFEFF
 }
 
-/// The words the model reads: the message's first MAX_TOKENS (source 0), then those of the text
+/// The words the model reads, without the message's SQL: the message's first MAX_TOKENS (source 0), then those of the text
 /// of each image in turn (source 1, 2, ...), up to MAX_IMAGE_TOKENS in all.
 pub fn words(text: str, images: Vec<str>) -> Vec<Word> {
+    let (said, _) = split_sql(text)
+    read(said, images)
+}
+
+priv fn read(text: str, images: Vec<str>) -> Vec<Word> {
     let out = tokens(text, MAX_TOKENS, 0)
     let room = MAX_IMAGE_TOKENS
     for k in 0..images.len() {
@@ -224,13 +240,69 @@ priv fn marker(core: str) -> bool {
     true
 }
 
+/// How many words the message has that are not attachment markers.
+priv fn says(ws: Vec<Word>) -> u64 {
+    let n: u64 = 0
+    for w in ws { if w.source == 0 && !marker(w.core) { n += 1 } }
+    n
+}
+
+priv fn ends(s: str, names: [str]) -> bool {
+    for k in 0..names.len() { if s.ends_with(names[k]) { return true } }
+    false
+}
+
+priv fn lowered(s: str) -> str {
+    let out = ""
+    for c in s.chars() { std.text.push_char(mut out, std.text.Char(fold_char(c.to_u64().to_u32()))) }
+    out
+}
+
+/// Whether the k-th word looks like a secret, which no title may hold: a URL with a user in it, a
+/// known kind of key, a long random string, or what follows `password:` or `token=`.
+priv fn secret(ws: Vec<Word>, k: u64) -> bool {
+    let low = lowered(ws[k].core)
+    let n = low.len()
+    let digits: u64 = 0
+    let run: u64 = 0
+    let found: u64 = 0
+    let url = false
+    for i in 0..n {
+        let c = low.byte(i)
+        let digit = c >= '0' && c <= '9'
+        if digit { digits += 1 }
+        if digit || (c >= 'a' && c <= 'z') {
+            run += 1
+            if digit { found += 1 }
+        } else {
+            run = 0
+            found = 0
+        }
+        if run >= 20 && found >= 3 && found < run { return true }
+        if i >= 2 && c == '/' && low.byte(i - 1) == '/' && low.byte(i - 2) == ':' { url = true }
+        if url && c == '@' { return true }
+    }
+    if digits > 0 && char_count(low) >= 16 { for i in 0..KEYS.len() { if low.starts_with(KEYS[i]) { return true } } }
+    let marks: Vec<u8> = ['=', ':']
+    for mark in marks {
+        let at: u64 = 0
+        while at < n && low.byte(at) != mark { at += 1 }
+        if at > 0 && at + 1 < n {
+            let name = low[0..at].clone()
+            if ends(name, PASSWORDS) || ends(name, SECRETS) { return true }
+        }
+    }
+    if k == 0 || ws[k - 1].source != ws[k].source { return false }
+    if !ws[k - 1].trail.starts_with(":") && !ws[k - 1].trail.starts_with("=") { return false }
+    let before = lowered(ws[k - 1].core)
+    ends(before, PASSWORDS) || (digits > 0 && ends(before, SECRETS))
+}
+
 /// Each word's FEATURES rows of the feature table; position and sentences count afresh in each
-/// source. Every word also knows how much the message says: its words that are not attachment
-/// markers.
-priv fn features(ws: Vec<Word>) -> Vec<u64> {
-    let said: u64 = 0
-    for w in ws { if w.source == 0 && !marker(w.core) { said += 1 } }
-    let says = OFF_SAYS + bucket(said, [1, 2, 3, 4, 6, 9])
+/// source. Every word also knows how much the message says, and how long the title may be.
+priv fn features(ws: Vec<Word>, max_length: u64) -> Vec<u64> {
+    let said = OFF_SAYS + bucket(says(ws), [1, 2, 3, 4, 6, 9])
+    let limit = OFF_LIMIT + bucket(max_length, [16, 21, 26, 32, 40, ROOMY])
     let out: Vec<u64> = []
     let sent: u64 = 0
     let pos: u64 = 0
@@ -278,7 +350,8 @@ priv fn features(ws: Vec<Word>) -> Vec<u64> {
         out.push(OFF_SENT + std.num.min(sent, 3))
         out.push(OFF_GLUE + (if w.glued { 1 } else { 0 }))
         out.push(OFF_SOURCE + (if w.source > 0 { 1 } else { 0 }))
-        out.push(says)
+        out.push(said)
+        out.push(limit)
         if !w.trail.is_empty() {
             let m = mark(last_char(w.trail))
             if m == 2 || m == 3 || m == 5 || m == 6 { sent += 1 }
@@ -292,11 +365,17 @@ priv fn features(ws: Vec<Word>) -> Vec<u64> {
 @derive(Copy)
 priv struct Reader { at: u64 = 0, tensor: u64 = 0 }
 
+/// The k-th weight of the two halves.
+priv fn weight(k: u64) -> i8 {
+    let half = TITLE_WEIGHTS_A.len()
+    if k < half { TITLE_WEIGHTS_A[k] } else { TITLE_WEIGHTS_B[k - half] }
+}
+
 /// The next tensor of `n` weights, dequantized.
 priv fn Reader.take(mut r: Reader, n: u64) -> Vec<f32> {
     let scale = TITLE_SCALES[r.tensor]
     let out: Vec<f32> = Vec.with_capacity(n)
-    for k in 0..n { out.push(TITLE_WEIGHTS[r.at + k].to_f32() * scale) }
+    for k in 0..n { out.push(weight(r.at + k).to_f32() * scale) }
     r.at += n
     r.tensor += 1
     out
@@ -315,20 +394,32 @@ priv fn affine(w: Vec<f32>, bias: Vec<f32>, x: Vec<f32>, at: u64, cols: u64, mut
 
 priv fn sigmoid(x: f32) -> f32 { 1.0 / (1.0 + std.f32.exp(-x)) }
 
+/// The most characters a title may have when nothing limits them.
+priv const NO_LIMIT: u64 = 18446744073709551615
+
 /// How likely the title keeps each word, as a logit.
 pub fn scores(ws: Vec<Word>) -> Vec<f32> {
+    let both = run_model(ws, NO_LIMIT)
+    let out: Vec<f32> = []
+    for t in 0..ws.len() { out.push(both[t * 2]) }
+    out
+}
+
+/// Two scores a word, one after the other: for keeping it in the title, and for leaving it out from
+/// between two others.
+priv fn run_model(ws: Vec<Word>, max_length: u64) -> Vec<f32> {
     let n = ws.len()
     let r = Reader {}
     let emb_at = r.at
     r.at += ROWS * D
     r.tensor += 1
     let emb_scale = TITLE_SCALES[0]
-    let rows = features(ws)
+    let rows = features(ws, max_length)
     let x: Vec<f32> = []
     for t in 0..n {
         for d in 0..D {
             let s: f32 = 0.0
-            for f in 0..FEATURES { s += TITLE_WEIGHTS[emb_at + rows[t * FEATURES + f] * D + d].to_f32() }
+            for f in 0..FEATURES { s += weight(emb_at + rows[t * FEATURES + f] * D + d).to_f32() }
             x.push(std.f32.tanh(s * emb_scale))
         }
     }
@@ -378,18 +469,18 @@ pub fn scores(ws: Vec<Word>) -> Vec<f32> {
         }
         x = next
     }
-    let out_w = r.take(D)
-    let out_b = r.take(1)
+    let out_w = r.take(2 * D)
+    let out_b = r.take(2)
     let out: Vec<f32> = []
     for t in 0..n {
         affine(out_w, out_b, x, t * D, D, mut u)
         out.push(u[0])
+        out.push(u[1])
     }
     out
 }
 
 /// Settings for a title; `Options {}` is what `of` and `with_images` use.
-@derive(Copy)
 pub struct Options {
     /// The most characters (Unicode code points) the title may have, spaces included; `.None` is
     /// no limit. The title is the best one that fits, never a cut word, or "" when no word of the
@@ -398,42 +489,69 @@ pub struct Options {
     /// The fewest characters the title should have; `.None` is no minimum. When no title is that
     /// long (a short message, or a lower `max_length`), it is the longest one there is.
     min_length: Option<u64> = .None,
+    /// The names of what else came with the message. The first that fits is the title of a message
+    /// with no words and no text in its images.
+    files: Vec<str> = [],
+}
+
+/// The search for the best title: words of one source, in order, costing at most MAX_COST, none a
+/// secret, whose scores add up highest. Without a max length they are consecutive. With one, the
+/// title fits it and, below ROOMY, may leave out up to MAX_SKIP words from between its own, but
+/// never a glued one, one of a solo script or one that negates. One at least `least` long wins over
+/// any shorter, and a longer over a shorter below it.
+priv struct Search {
+    scores: Vec<f32>,
+    costs: Vec<u64>,
+    sizes: Vec<u64>,
+    glued: Vec<bool>,
+    source: Vec<u64>,
+    bad: Vec<bool>,
+    stays: Vec<bool>,
+    most: u64,
+    least: u64,
+    path: Vec<u64> = [],
+    best: Vec<u64> = [],
+    reach: u64 = 0,
+    top: f32 = 0.0,
+}
+
+priv fn Search.go(mut s: Search, spent: u64, length: u64, sum: f32, gone: u64) {
+    let reach = std.num.min(length, s.least)
+    if s.best.is_empty() || reach > s.reach || (reach == s.reach && sum > s.top) {
+        s.best = s.path.clone()
+        s.reach = reach
+        s.top = sum
+    }
+    let total = sum
+    let skipped = gone
+    let from = s.path[s.path.len() - 1]
+    for j in from + 1..s.costs.len() {
+        if s.bad[j] || s.source[j] != s.source[from] { return }
+        if j == from + 1 || !s.glued[j] {
+            let size = length + s.sizes[j] + (if s.glued[j] { 0 } else { 1 })
+            if spent + s.costs[j] <= MAX_COST && size <= s.most {
+                let sum = total + s.scores[j * 2]
+                let cost = spent + s.costs[j]
+                s.path.push(j)
+                s.go(cost, size, sum, skipped)
+                let _ = s.path.pop() ?? 0
+            }
+        }
+        if s.most >= ROOMY || skipped == MAX_SKIP || s.stays[j] { return }
+        total += s.scores[j * 2 + 1]
+        skipped += 1
+    }
+}
+
+priv fn negates(core: str) -> bool {
+    let low = lowered(core)
+    listed(NEGATIONS, low) || low.ends_with("n't") || low.ends_with("n’t")
 }
 
 priv fn char_count(s: str) -> u64 {
     let n: u64 = 0
     for _ in s.chars() { n += 1 }
     n
-}
-
-/// The run of words from one source costing at most MAX_COST and no longer than `max_length`
-/// whose scores add up highest, as (first, end), among those of at least `min_length` or, when
-/// none is, among the longest; `.None` when not even one word is as short as `max_length`.
-priv fn best_run(s: Vec<f32>, ws: Vec<Word>, options: Options) -> Option<(u64, u64)> {
-    let least = options.min_length ?? 0
-    let longest: u64 = 0
-    let best: Option<(u64, u64)> = .None
-    let top: f32 = 0.0
-    for a in 0..s.len() {
-        let sum: f32 = 0.0
-        let spent: u64 = 0
-        let length: u64 = 0
-        for b in a..s.len() {
-            spent += if is_solo(first_char(ws[b].core)) { 1 } else { 2 }
-            length += char_count(ws[b].core) + (if b > a && !ws[b].glued { 1 } else { 0 })
-            if spent > MAX_COST || ws[b].source != ws[a].source { break }
-            if options.max_length is .Some(most) && length > most { break }
-            sum += s[b]
-            // Below the minimum, a longer run beats any shorter one.
-            let reach = if length < least { length } else { least }
-            if best.is_none() || reach > longest || (reach == longest && sum > top) {
-                longest = reach
-                top = sum
-                best = .Some((a, b + 1))
-            }
-        }
-    }
-    best
 }
 
 /// A title for a chat from its first message, or "" for a message with no words.
@@ -444,16 +562,47 @@ pub fn of(text: str) -> str { with_options(text, [], Options {}) }
 pub fn with_images(text: str, images: Vec<str>) -> str { with_options(text, images, Options {}) }
 
 /// `with_images` with `Options`.
+///
+/// SQL is not read as words: a message that is only SQL is named after what the statement does.
+/// Words that look like secrets are never in a title, but do redact what you must not store.
 pub fn with_options(text: str, images: Vec<str>, options: Options) -> str {
-    let ws = words(text, images)
+    let (prose, statement) = split_sql(text)
+    let ws = read(prose, images)
+    let said = says(ws)
+    if !statement.is_empty() && said < 2 {
+        let name = name_sql(statement, options.max_length)
+        if !name.is_empty() { return name }
+    }
+    let most = options.max_length ?? NO_LIMIT
+    if said == 0 && (ws.is_empty() || ws[ws.len() - 1].source == 0) {
+        for f in options.files { if !f.is_empty() && char_count(f) <= most { return f.clone() } }
+    }
     if ws.is_empty() { return "" }
-    let (a, z) = best_run(scores(ws), ws, options) ?? return ""
+    let search = Search { scores: run_model(ws, most), costs: [], sizes: [], glued: [], source: [], bad: [], stays: [], most, least: options.min_length ?? 0 }
+    for k in 0..ws.len() {
+        search.costs.push(if is_solo(first_char(ws[k].core)) { 1 } else { 2 })
+        search.sizes.push(char_count(ws[k].core))
+        search.glued.push(ws[k].glued)
+        search.source.push(ws[k].source)
+        search.bad.push(secret(ws, k))
+        search.stays.push(ws[k].glued || is_solo(first_char(ws[k].core)) || negates(ws[k].core))
+    }
+    for a in 0..ws.len() {
+        if search.bad[a] || search.sizes[a] > most { continue }
+        search.path = [a]
+        let cost = search.costs[a]
+        let size = search.sizes[a]
+        let score = search.scores[a * 2]
+        search.go(cost, size, score, 0)
+    }
+    if search.best.is_empty() { return "" }
     let s = ""
-    for k in a..z {
-        if k > a && !ws[k].glued { s.push(" ") }
+    for i in 0..search.best.len() {
+        let k = search.best[i]
+        if i > 0 && !ws[k].glued { s.push(" ") }
         s.push(ws[k].core)
     }
-    if !raised_first(ws[a].core) { return s }
+    if !raised_first(ws[search.best[0]].core) { return s }
     let first = std.text.decode_char(s, 0)
     let out = ""
     std.text.push_char(mut out, std.text.Char(raise_char(first.c.to_u64().to_u32())))

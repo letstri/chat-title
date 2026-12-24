@@ -38,8 +38,35 @@ test("takes a lone image or none with settings", () => {
 test("a min length no title reaches gives the longest one", () => {
   assert.equal(title("fix the build", { minLength: 100 }), "Fix the build");
   assert.equal(title("fix the build", { minLength: Infinity }), "Fix the build");
-  assert.equal(title("fix the build", { minLength: 100, maxLength: 9 }), "The build");
+  assert.equal(title("fix the build", { minLength: 100, maxLength: 9 }), "Fix build");
   assert.equal(title("  ...  ", { minLength: 5 }), "");
+});
+
+test("names a chat by its files only when nothing else can", () => {
+  assert.equal(title("", { files: ["", "orders.csv"] }), "orders.csv");
+  assert.equal(title("[Image #1]", { files: "orders.csv" }), "orders.csv");
+  assert.equal(title("fix the build", { files: ["orders.csv"] }), "Fix the build");
+  assert.equal(title("", { files: ["orders.csv"], maxLength: 5 }), "");
+  assert.throws(() => title("", { files: [1] }), TypeError);
+});
+
+test("never holds a secret", () => {
+  for (const secret of ["postgres://admin:hunter2@db.example.com/orders", "sk-proj-a1B2c3D4e5F6g7H8", "ghp_a1B2c3D4e5F6g7H8i9J0", "DB_PASSWORD=hunter2", "password: hunter2", "q8Zk2LmP9xVt4RwY7nBc"]) {
+    for (const maxLength of [undefined, 30]) assert.ok(!title(`use ${secret} to connect`, { maxLength }).includes(secret.split(" ").pop()), secret);
+  }
+});
+
+test("names bare SQL by what it does, and reads around it", () => {
+  assert.equal(title("SELECT country, SUM(amount) FROM payments WHERE status = 'paid' GROUP BY country"), "SUM(amount) FROM payments BY country");
+  assert.equal(title("```sql\nupdate public.users set plan = 'pro' where id = 1;\n```"), "UPDATE users SET plan");
+  assert.equal(title("WITH paid AS (SELECT * FROM orders) SELECT count(*) FROM paid"), "COUNT(*) FROM orders");
+  assert.ok(!/select/i.test(title("why is this slow?\nSELECT * FROM orders WHERE id = 1")));
+  assert.equal(title("drop the old column from settings"), title("drop the old column from settings "));
+});
+
+test("a short title does not say the opposite", () => {
+  const all = "how many customers have never placed an order and what plan are they on?";
+  for (let maxLength = 16; maxLength < 60; maxLength++) assert.ok(!/have placed/.test(title(all, { maxLength })), String(maxLength));
 });
 
 test("refuses a length that is not one", () => {

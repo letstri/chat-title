@@ -1,4 +1,5 @@
 // chat-title: names a chat from its first message. Mirrors SPEC.md; model/title.bin is in weights.js.
+import { name, split } from "./sql.js";
 import weights from "./weights.js";
 
 const STRIP = new Set(Array.from('.,:;!?()[]{}"\'«»“”‘’*`<>', (c) => c.codePointAt(0)));
@@ -7,7 +8,16 @@ const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 // byte-order mark) that must not end up in a title.
 const BLANKS = new Set([...range(0, 32), 32, 0x7f, 0x85, 0xa0, 0x1680, ...range(0x2000, 0x200f), 0x2028, 0x2029, ...range(0x202a, 0x202f), 0x205f, ...range(0x2060, 0x2064), ...range(0x2066, 0x2069), 0x3000, 0xfeff]);
 const MARKS = new Map(Object.entries({ ",": 1, "，": 1, "、": 1, "،": 1, ".": 2, "。": 2, "।": 2, "۔": 2, "｡": 2, ":": 3, "：": 3, ";": 4, "；": 4, "؛": 4, "?": 5, "？": 5, "؟": 5, "!": 6, "！": 6, ")": 7, "）": 7 }).map(([k, v]) => [k.codePointAt(0), v]));
-const OFF = { pre: 4096, suf: 5120, shape: 6144, len: 6208, pos: 6215, lead: 6225, trail: 6234, line: 6243, sent: 6245, glue: 6249, source: 6251, says: 6253 };
+const OFF = { pre: 4096, suf: 5120, shape: 6144, len: 6208, pos: 6215, lead: 6225, trail: 6234, line: 6243, sent: 6245, glue: 6249, source: 6251, says: 6253, limit: 6260 };
+// How keys and tokens start, in small letters.
+const KEYS = ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xox", "akia", "asia", "eyj", "aiza", "npm_", "whsec_", "hf_"];
+const PASSWORDS = ["password", "passwd", "pwd", "пароль"];
+const SECRETS = [...PASSWORDS, "secret", "token", "apikey", "api_key", "api-key", "access_key"];
+
+// Words a title may not leave out: without them it says the opposite.
+const NEGATIONS = new Set("no not never without cannot nor none не ні без ніколи немає нема нет ни никогда нельзя nie bez nigdy není nikdy nicht kein keine keinen ohne niet geen zonder nooit pas sans jamais ne sin nunca não sem non senza mai nu fără nem nélkül inte utan aldrig ei ilman δεν χωρίς değil olmadan لا لم ليس بدون לא בלי نه नहीं बिना না نہیں không ไม่ tidak tanpa bukan hindi hakuna bila".split(" "));
+// From this max length on, a title leaves nothing out and the model is not told of the limit.
+const ROOMY = 60;
 
 let model = null;
 
@@ -17,11 +27,11 @@ function load() {
   const bin = typeof atob === "function" ? Uint8Array.from(atob(weights), (c) => c.charCodeAt(0)) : new Uint8Array(Buffer.from(weights, "base64"));
   const v = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
   const u32 = (at) => v.getUint32(at, true);
-  if (String.fromCharCode(...bin.subarray(0, 4)) !== "CTTL" || u32(4) !== 3) throw new Error("chat-title: not a version 3 model");
-  const [D, layers, , maxTokens, maxImageTokens, maxCost, n] = [8, 12, 16, 20, 24, 28, 32].map(u32);
-  let at = 52;
+  if (String.fromCharCode(...bin.subarray(0, 4)) !== "CTTL" || u32(4) !== 4) throw new Error("chat-title: not a version 4 model");
+  const [D, layers, , maxTokens, maxImageTokens, maxCost, maxSkip, n] = [8, 12, 16, 20, 24, 28, 32, 36].map(u32);
+  let at = 56;
   const pairs = (k) => { const out = []; for (let i = 0; i < k; i++, at += 8) out.push([u32(at), u32(at + 4)]); return out; };
-  const counts = [36, 40, 44, 48].map(u32);
+  const counts = [40, 44, 48, 52].map(u32);
   const lower = new Map(pairs(counts[0]));
   const upper = new Map(pairs(counts[1]));
   const punct = pairs(counts[2]);
@@ -42,7 +52,7 @@ function load() {
   const emb = take();
   const scans = [];
   for (let l = 0; l < layers; l++) scans.push({ inW: take(), inB: take(), backW: take(), backB: take(), decF: take(), decB: take(), mixW: take(), mixB: take() });
-  model = { D, maxTokens, maxImageTokens, maxCost, lower, upper, punct, solo, emb, scans, outW: take(), outB: take() };
+  model = { D, maxTokens, maxImageTokens, maxCost, maxSkip, lower, upper, punct, solo, emb, scans, outW: take(), outB: take() };
   return model;
 }
 
@@ -67,10 +77,14 @@ function fromCps(cs, a, b) {
 }
 
 /**
- * The words the model reads: the message's first ones (source 0), then those of each image's text
+ * The words the model reads, without the message's SQL: the message's first ones (source 0), then those of each image's text
  * in turn (source 1, 2, ...), up to maxImageTokens in all.
  */
 export function words(text, images = []) {
+  return read(split(text)[0], images);
+}
+
+function read(text, images) {
   const m = load();
   if (images == null) images = [];
   else if (typeof images === "string") images = [images];
@@ -139,12 +153,41 @@ const punct = (s, last) => (s ? MARKS.get(last ? lastCp(s) : s.codePointAt(0)) ?
 /** Whether a word only stands for an attachment: `Image` or `#3` in "[Image #3]". */
 const marker = (core) => core === "Image" || /^#[0-9]+$/.test(core);
 
+/** How many words the message has that are not attachment markers. */
+const says = (ws) => ws.filter((w) => w.source === 0 && !marker(w.core)).length;
+
+const lowered = (m, word) => Array.from(word, (c) => String.fromCodePoint(m.lower.get(c.codePointAt(0)) ?? c.codePointAt(0))).join("");
+
 /**
- * Each word's thirteen rows of the feature table; position and sentences count afresh in each
- * source. Every word also knows how much the message says: its words that are not attachment markers.
+ * Whether the k-th word looks like a secret, which no title may hold: a URL with a user in it, a
+ * known kind of key, a long random string, or what follows `password:` or `token=`.
  */
-function features(m, ws) {
-  const says = OFF.says + bucket(ws.filter((w) => w.source === 0 && !marker(w.core)).length, [1, 2, 3, 4, 6, 9]);
+function secret(m, ws, k) {
+  const low = lowered(m, ws[k].core);
+  const digits = (low.match(/[0-9]/g) ?? []).length;
+  const url = low.indexOf("://");
+  if (url >= 0 && low.includes("@", url + 3)) return true;
+  if (Array.from(low).length >= 16 && digits && KEYS.some((p) => low.startsWith(p))) return true;
+  for (const [run] of low.matchAll(/[a-z0-9]{20,}/g)) {
+    const found = run.replace(/[^0-9]/g, "").length;
+    if (found >= 3 && found < run.length) return true;
+  }
+  for (const mark of "=:") {
+    const at = low.indexOf(mark);
+    if (at > 0 && at + 1 < low.length && SECRETS.some((p) => low.slice(0, at).endsWith(p))) return true;
+  }
+  if (!k || ws[k - 1].source !== ws[k].source || !/^[:=]/.test(ws[k - 1].trail)) return false;
+  const before = lowered(m, ws[k - 1].core);
+  return PASSWORDS.some((p) => before.endsWith(p)) || (digits > 0 && SECRETS.some((p) => before.endsWith(p)));
+}
+
+/**
+ * Each word's fourteen rows of the feature table; position and sentences count afresh in each
+ * source. Every word also knows how much the message says, and how long the title may be.
+ */
+function features(m, ws, maxLength) {
+  const said = OFF.says + bucket(says(ws), [1, 2, 3, 4, 6, 9]);
+  const limit = OFF.limit + bucket(maxLength, [16, 21, 26, 32, 40, ROOMY]);
   let sent = 0, pos = 0, source = 0;
   return ws.map((w) => {
     if (w.source !== source) { sent = 0; pos = 0; source = w.source; }
@@ -170,7 +213,8 @@ function features(m, ws) {
       OFF.sent + Math.min(sent, 3),
       OFF.glue + (w.glued ? 1 : 0),
       OFF.source + (w.source ? 1 : 0),
-      says,
+      said,
+      limit,
     ];
     if (w.trail && [2, 3, 5, 6].includes(MARKS.get(lastCp(w.trail)))) sent++;
     pos++;
@@ -180,11 +224,12 @@ function features(m, ws) {
 
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 
-function run(m, ws) {
+/** Two scores a word: for keeping it in the title, and for leaving it out from between two others. */
+function run(m, ws, maxLength) {
   const { D } = m;
   const n = ws.length;
   let x = new Float64Array(n * D);
-  features(m, ws).forEach((row, t) => {
+  features(m, ws, maxLength).forEach((row, t) => {
     for (let d = 0; d < D; d++) {
       let s = 0;
       for (const r of row) s += m.emb[r * D + d];
@@ -216,18 +261,16 @@ function run(m, ws) {
     }
     x = next;
   }
-  const out = [];
-  for (let t = 0; t < n; t++) {
-    let s = m.outB[0];
-    for (let k = 0; k < D; k++) s += m.outW[k] * x[t * D + k];
-    out.push(s);
-  }
-  return out;
+  return [0, 1].map((o) => ws.map((_, t) => {
+    let s = m.outB[o];
+    for (let k = 0; k < D; k++) s += m.outW[o * D + k] * x[t * D + k];
+    return s;
+  }));
 }
 
 /** How likely the title keeps each of `words(text, images)`, as a logit. */
 export function scores(text, images = []) {
-  return run(load(), words(text, images));
+  return run(load(), words(text, images), Infinity)[0];
 }
 
 /**
@@ -237,7 +280,12 @@ export function scores(text, images = []) {
  * `options.maxLength` is the most characters (Unicode code points) the title may have, spaces
  * included. The title is then the best one that fits, never a cut word, or "" when no word of the
  * chat is that short. `options.minLength` is the fewest it should have; when no title is that long,
- * it is the longest one there is. Settings may also come in place of the images: `title(text, options)`.
+ * it is the longest one there is. `options.files` are the names of what else came with the message:
+ * the first that fits names a message with no words and no text in its images.
+ *
+ * SQL is not read as words: a message that is only SQL is named after what the statement does.
+ * Words that look like secrets are never in a title, but do redact what you must not store.
+ * Settings may also come in place of the images: `title(text, options)`.
  */
 export function title(text, images = [], options) {
   const m = load();
@@ -246,35 +294,76 @@ export function title(text, images = [], options) {
     if (options !== undefined) throw new TypeError("chat-title: settings come last, after the images");
     [images, options] = [[], images];
   }
-  const { maxLength, minLength } = settings(options);
-  const ws = words(text, images);
-  if (!ws.length) return "";
-  const sizes = ws.map((w) => Array.from(w.core).length);
-  const s = run(m, ws);
-  // The run of words from one source costing at most maxCost (2 a spaced word, 1 a solo character)
-  // and no longer than maxLength that scores highest, among those of at least minLength (or, when
-  // none is, among the longest).
-  const runs = [];
-  for (let a = 0; a < s.length; a++) {
-    let sum = 0, spent = 0, length = 0;
-    for (let b = a; b < s.length; b++) {
-      spent += within(m.solo, ws[b].core.codePointAt(0)) ? 1 : 2;
-      length += sizes[b] + (b > a && !ws[b].glued ? 1 : 0);
-      if (spent > m.maxCost || length > maxLength || ws[b].source !== ws[a].source) break;
-      sum += s[b];
-      runs.push([a, b + 1, sum, length]);
-    }
+  const { maxLength, minLength, files } = settings(options);
+  const [prose, statement] = split(text);
+  const ws = read(prose, images);
+  const said = says(ws);
+  if (statement && said < 2) {
+    const named = name(statement, maxLength);
+    if (named) return named;
   }
-  if (!runs.length) return "";
-  const floor = Math.min(minLength, runs.reduce((most, r) => Math.max(most, r[3]), 0));
-  const best = runs.filter((r) => r[3] >= floor).reduce((top, r) => (r[2] > top[2] ? r : top));
-  const t = ws.slice(best[0], best[1]).map((w, k) => (k === 0 || w.glued ? w.core : " " + w.core)).join("");
+  if (!said && !ws.some((w) => w.source)) {
+    const file = files.find((f) => f && Array.from(f).length <= maxLength);
+    if (file) return file;
+  }
+  if (!ws.length) return "";
+  const best = bestRun(m, ws, run(m, ws, maxLength), maxLength, minLength);
+  if (!best) return "";
+  const t = best.map((k, i) => (i === 0 || ws[k].glued ? ws[k].core : " " + ws[k].core)).join("");
   if (!raisedFirst(m, ws[best[0]].core)) return t;
   const first = t.codePointAt(0);
   return String.fromCodePoint(m.upper.get(first)) + t.slice(first > 0xffff ? 2 : 1);
 }
 
-const DEFAULTS = { maxLength: Infinity, minLength: 0 };
+/**
+ * The words of the best title: words of one source, in order, costing at most maxCost (2 a spaced
+ * word, 1 a solo character), none a secret, whose scores add up highest. Without a max length they
+ * are consecutive. With one, the title fits it and, below ROOMY, may leave out up to maxSkip words
+ * from between its own, but never a glued one, one of a solo script or one that negates. One at
+ * least minLength long wins over any shorter, and a longer over a shorter below it.
+ */
+function bestRun(m, ws, [keep, skip], maxLength, minLength) {
+  const costs = ws.map((w) => (within(m.solo, w.core.codePointAt(0)) ? 1 : 2));
+  const sizes = ws.map((w) => Array.from(w.core).length);
+  const bad = ws.map((_, k) => secret(m, ws, k));
+  const stays = ws.map((w, k) => w.glued || costs[k] === 1 || negates(m, w.core));
+  let best = null, reach = -1, top = 0;
+  const path = [];
+  const go = (spent, length, total, skipped) => {
+    const r = Math.min(length, minLength);
+    if (r > reach || (r === reach && total > top)) { best = [...path]; reach = r; top = total; }
+    const from = path[path.length - 1];
+    for (let j = from + 1; j < ws.length; j++) {
+      const w = ws[j];
+      if (bad[j] || w.source !== ws[path[0]].source) return;
+      if (j === from + 1 || !w.glued) {
+        const size = length + sizes[j] + (w.glued ? 0 : 1);
+        if (spent + costs[j] <= m.maxCost && size <= maxLength) {
+          path.push(j);
+          go(spent + costs[j], size, total + keep[j], skipped);
+          path.pop();
+        }
+      }
+      if (maxLength >= ROOMY || skipped === m.maxSkip || stays[j]) return;
+      total += skip[j];
+      skipped++;
+    }
+  };
+  ws.forEach((_, a) => {
+    if (bad[a] || sizes[a] > maxLength) return;
+    path.push(a);
+    go(costs[a], sizes[a], keep[a], 0);
+    path.pop();
+  });
+  return best;
+}
+
+function negates(m, core) {
+  const low = Array.from(core, (c) => String.fromCodePoint(m.lower.get(c.codePointAt(0)) ?? c.codePointAt(0))).join("");
+  return NEGATIONS.has(low) || low.endsWith("n't") || low.endsWith("n’t");
+}
+
+const DEFAULTS = { maxLength: Infinity, minLength: 0, files: [] };
 /** Whether `x` is an object written as `{ ... }`, which is how settings are passed. */
 const plain = (x) => x != null && typeof x === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(x));
 
@@ -290,6 +379,11 @@ function settings(options) {
     if (!Object.hasOwn(DEFAULTS, key)) throw new TypeError(`chat-title: unknown setting "${key}"`);
     const n = options[key];
     if (n == null) continue;
+    if (key === "files") {
+      out.files = typeof n === "string" ? [n] : n;
+      if (!Array.isArray(out.files) || out.files.some((f) => typeof f !== "string")) throw new TypeError("chat-title: files must be names");
+      continue;
+    }
     if (typeof n !== "number") throw new TypeError(`chat-title: ${key} must be a number`);
     if (!(n >= 0)) throw new RangeError(`chat-title: ${key} must be 0 or more`);
     out[key] = n;

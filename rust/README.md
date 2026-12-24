@@ -1,10 +1,10 @@
 # chat-title for Rust
 
-A tiny model that names a chat from its first message, in any language, and from the text in its screenshots. No dependencies, the model compiled in, about 0.4 ms a title.
+A tiny model that names a chat from its first message, in any language, and from the text in its screenshots. No dependencies, the model compiled in, about 1 ms a title.
 
 ```toml
 [dependencies]
-chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.6.0" }
+chat-title = { git = "https://github.com/letstri/chat-title", tag = "v0.7.0" }
 ```
 
 ```rust
@@ -21,7 +21,7 @@ fn main() {
     // Settings: a cap of 24 characters, never a cut word; min_length is the floor.
     let options = chat_title::Options::new().max_length(24);
     let short = chat_title::title_with_options("чому не відкривається модалка після логіну? глянь LoginForm.tsx", &[], &options);
-    assert_eq!(short, "Модалка після логіну");
+    assert_eq!(short, "Не відкривається модалка");
 }
 ```
 

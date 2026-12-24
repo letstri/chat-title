@@ -1,9 +1,9 @@
 # chat-title for Python
 
-A tiny model that names a chat from its first message, in any language, and from the text in its screenshots. Pure Python, no dependencies, about 27 ms a title.
+A tiny model that names a chat from its first message, in any language, and from the text in its screenshots. Pure Python, no dependencies, about 75 ms a title.
 
 ```sh
-pip install git+https://github.com/letstri/chat-title@v0.6.0#subdirectory=python
+pip install git+https://github.com/letstri/chat-title@v0.7.0#subdirectory=python
 ```
 
 ```python
@@ -14,14 +14,14 @@ title("Add a Settings page to this app: a nav link, a page with a theme choice a
 
 # With the text OCR reads off a screenshot, one string an image:
 title("[Image #1] що це?", ["Settings\nBilling\nPayment failed\nYour card was declined. Update your payment method to keep your plan."])
-# "Card was declined"
+# "Your card was declined Update your payment"
 
 title("  ...  ")
 # "" (no words: fall back to your own title)
 
 # Settings: a cap of 24 characters, never a cut word.
 title("чому не відкривається модалка після логіну? глянь LoginForm.tsx", max_length=24)
-# "Модалка після логіну"
+# "Не відкривається модалка"
 
 # At least 12 characters where the message has them; a lower max_length wins.
 title("fix the build", min_length=12)

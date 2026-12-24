@@ -15,6 +15,11 @@ export interface Options {
    * like `maxLength` when it is not a length.
    */
   minLength?: number | null;
+  /**
+   * The names of what else came with the message. The first that fits `maxLength` is the title of a
+   * message with no words and no text in its images. A lone string is one name.
+   */
+  files?: readonly string[] | string | null;
 }
 export interface Word { core: string; lead: string; trail: string; line: boolean; glued: boolean; source: number }
 /** The text read off a chat's images, one string an image; a lone string is one image. */
@@ -27,6 +32,6 @@ export function title(text: string, images?: Images, options?: Options | null): 
 export function title(text: string, options: Options): string;
 /** How likely the title keeps each of `words(text, images)`, as a logit. */
 export function scores(text: string, images?: Images): number[];
-/** The words the model reads: the message's first 96, then up to 64 from its images (source 1, 2, ...). */
+/** The words the model reads: the message's first 96 without its SQL, then up to 64 from its images (source 1, 2, ...). */
 export function words(text: string, images?: Images): Word[];
 export default title;

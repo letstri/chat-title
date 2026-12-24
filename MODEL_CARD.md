@@ -6,44 +6,39 @@ Given the first message of a chat with a coding agent or a database assistant, a
 
 ## Data
 
-It was trained in two rounds, the second starting from the weights of the first.
-
-**Round two** (this version). The teacher was Claude Sonnet, which copied one unbroken phrase from each message. Rows whose phrase was not in the words the model reads, or was longer than a title may be, were dropped (10–17%, by kind; 3% of the synthetic screenshots).
+The model was trained from scratch, in one round. The teacher was Claude Sonnet, which copied its titles from the messages. Rows whose title was not in the words the model reads, or that no title may be, were dropped.
 
 - **Real:** 1,078 messages one developer sent to Claude Code, and 222 more with screenshots, in Ukrainian and English. Private and **not published**: only the trained weights are. Messages that hold a key, a token or a password in a URL were left out.
-- **Synthetic, databases and coding agents:** 11,514 messages by Claude Haiku in 40 languages: half to an assistant in a database client (questions, pasted SQL and errors, slow queries, migrations), half to coding agents (stack traces, file mentions, issue links, long briefs, one-word requests).
+- **Synthetic, databases and coding agents:** 11,161 messages by Claude Haiku in 40 languages: half to an assistant in a database client (questions, pasted SQL and errors, slow queries, migrations), half to coding agents (stack traces, file mentions, issue links, long briefs, one-word requests).
 - **Synthetic, with images:** 1,076 messages with OCR-like text, and those titled from an image once more with a message that says nothing ("що це?", "fix this").
+- **Short titles:** 15,204 titles the teacher made for a limit, mostly of 30 characters, by leaving words out of messages from the sets above.
 
-**Round one.** The teacher was Claude Haiku.
-
-- **Real:** 1,208 messages that one developer sent to Claude Code, in Ukrainian and English. These are private and **not published**: only the trained weights are.
-- **Synthetic, English and Ukrainian:** 6,587 messages written by Claude Haiku. Some were written by topic and style; others imitate the real messages in the training split, never those in the test split.
-- **Real, with images:** 270 of those messages came with screenshots, read with Apple Vision's OCR. The teacher saw the message and the text of each image, and copied the title from one of them.
-- **Synthetic, with images:** 3,136 messages with the OCR-like text of one or two screenshots (errors, terminals, app screens, CI logs, mockups), in 24 languages, written by Claude Haiku in the voice of the real ones.
-- **Synthetic, 40 languages:** 4,653 messages written by Claude Haiku in the voice of the real messages, about 115 per language. The languages are English, Ukrainian, Russian, Polish, Czech, German, Dutch, French, Spanish, Portuguese, Italian, Romanian, Hungarian, Swedish, Finnish, Greek, Turkish, Arabic, Hebrew, Persian, Hindi, Bengali, Urdu, Tamil, Simplified and Traditional Chinese, Japanese, Korean, Vietnamese, Thai, Indonesian, Malay, Filipino, Swahili, Georgian, Armenian, Kazakh, Serbian, Bulgarian and Lithuanian.
+The languages are English, Ukrainian, Russian, Polish, Czech, German, Dutch, French, Spanish, Portuguese, Italian, Romanian, Hungarian, Swedish, Finnish, Greek, Turkish, Arabic, Hebrew, Persian, Hindi, Bengali, Urdu, Tamil, Simplified and Traditional Chinese, Japanese, Korean, Vietnamese, Thai, Indonesian, Malay, Filipino, Swahili, Georgian, Armenian, Kazakh, Serbian, Bulgarian and Lithuanian.
 
 ## Results
 
-Word-level F1 against the teacher's titles, and the share of titles that match it exactly, for the shipped int8 models. About a sixth of each kind was held out of round two. The real messages are ones written after round one, so neither model learned from them. The previous version may have seen some of the real screenshots.
+Word-level F1 against the teacher's titles, and the share of titles that match it exactly, for the shipped int8 models. About a sixth of each kind was held out.
 
-| Held-out test set | Rows | v0.5.0: F1, exact | This model: F1, exact |
+| Held-out test set | Rows | v0.6.0: F1, exact | This model: F1, exact |
 |---|---|---|---|
-| Real messages (Ukrainian, English) | 216 | 0.79, 42% | **0.80, 52%** |
-| Real messages with screenshots | 33 | 0.66, 27% | **0.74, 46%** |
-| Synthetic screenshots | 131 | 0.66, 28% | 0.66, **36%** |
-| Screenshots with a message that says nothing | 34 | 0.41, 12% | **0.53, 32%** |
-| Databases (English, Ukrainian) | 581 | 0.70, 23% | **0.84, 56%** |
-| Databases, 38 other languages | 397 | 0.63, 19% | **0.74, 40%** |
-| Coding agents (English, Ukrainian) | 447 | 0.71, 27% | **0.80, 51%** |
-| Coding agents, 38 other languages | 516 | 0.68, 28% | **0.75, 42%** |
+| Real messages (Ukrainian, English) | 216 | 0.80, 52% | 0.80, **58%** |
+| Real messages with screenshots | 33 | 0.74, 46% | 0.74, **52%** |
+| Synthetic screenshots | 131 | 0.66, 36% | 0.65, **40%** |
+| Screenshots with a message that says nothing | 34 | 0.53, 32% | **0.64**, 32% |
+| Databases (English, Ukrainian) | 532 | 0.84, 56% | **0.88, 65%** |
+| Databases, 38 other languages | 369 | 0.74, 40% | 0.74, 41% |
+| Coding agents (English, Ukrainian) | 447 | 0.80, 51% | **0.81, 56%** |
+| Coding agents, 38 other languages | 516 | 0.75, 42% | 0.75, **45%** |
+| Titles of up to 30 characters | 884 | 0.71, 45% | **0.74, 53%** |
 
-Part of the gain is the longer limit: v0.5.0 could not give a title of seven or eight words. The final training settings were picked among a few by these same sets, so expect slightly lower numbers on new messages.
+In the two rows of databases v0.6.0 was scored on 581 and 397 messages, before SQL was set aside, and in the last on 896. The final training settings were picked among a few by these same sets, so expect slightly lower numbers on new messages.
 
 ## Limits
 
 - It can only copy words, so it cannot change a word's form or reword a long phrase. In German, a title can lose the verb that a sentence puts last.
 - A message that opens with a role and rules can be named after them ("Follow the rules below") instead of the task further down.
-- It does not hide secrets: a password or a connection string in the message can end up in the title. Redact the message first.
+- It hides only what looks like a secret (a URL with a user, a known kind of key, a long random string, what follows `password:`). A password in plain words can end up in the title. Redact the message first.
+- SQL is found and named by rules written for PostgreSQL and MySQL. A dialect of its own, or a statement in small letters in the middle of a sentence, is read as prose.
 - Only the first 96 words are read, so a request after a long paste is missed.
 - It reads the text in images, not their pixels: a screenshot with no text, or a photo, adds nothing. How well it does depends on the OCR the host uses.
 - Japanese kana are split into single characters, so a Japanese title can start or end in the middle of a word ("グイン画面でボタンが反応").
@@ -53,5 +48,5 @@ Part of the gain is the longer limit: v0.5.0 could not give a title of seven or 
 - In images, OCR lines are just consecutive words to the model, so a title can run across two lines or start mid-phrase ("Failed Your card was declined").
 - The first letter is raised only when the first word reads as a word: `iPhone`, `gRPC`, `package.json` and URLs stay as written, but `npm` still becomes `Npm`.
 - Text is not normalized: a decomposed `é` hashes differently from a composed one. A decomposed kana (`か` + `゙`, as macOS writes file names) is two words, so a title can start on the mark or, under a max length, be the mark alone.
-- A max length picks the best run that fits, and the model learned what a whole phrase of three to eight words keeps, not what a short one should say. Under some 30 characters the title is often a fragment or a lone connective ("How the server replays" in 24, "Add" in 12). It works as a cap, not as a way to shorten titles.
-- Outside English and Ukrainian it has only seen synthetic messages. Its idea of a good title comes from one developer's habits.
+- Under a max length the title leaves words out, so it can read like a telegram or lose a word that mattered ("Memory limit for exceeded"). Under some 20 characters it is often a fragment.
+- Outside English and Ukrainian it has only seen synthetic messages, and more titles stop early or miss a word ("Dark Mode zu"). Its idea of a good title comes from one developer's habits.

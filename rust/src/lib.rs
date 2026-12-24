@@ -9,6 +9,8 @@
 //! assert!(!name.is_empty());
 //! ```
 
+mod sql;
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -26,6 +28,15 @@ const OFF_SENT: u32 = 6245;
 const OFF_GLUE: u32 = 6249;
 const OFF_SOURCE: u32 = 6251;
 const OFF_SAYS: u32 = 6253;
+const OFF_LIMIT: u32 = 6260;
+/// Words a title may not leave out: without them it says the opposite.
+const NEGATIONS: &str = "no not never without cannot nor none не ні без ніколи немає нема нет ни никогда нельзя nie bez nigdy není nikdy nicht kein keine keinen ohne niet geen zonder nooit pas sans jamais ne sin nunca não sem non senza mai nu fără nem nélkül inte utan aldrig ei ilman δεν χωρίς değil olmadan لا لم ليس بدون לא בלי نه नहीं बिना না نہیں không ไม่ tidak tanpa bukan hindi hakuna bila";
+/// From this max length on, a title leaves nothing out and the model is not told of the limit.
+const ROOMY: usize = 60;
+/// How keys and tokens start, in small letters.
+const KEYS: &[&str] = &["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xox", "akia", "asia", "eyj", "aiza", "npm_", "whsec_", "hf_"];
+const PASSWORDS: &[&str] = &["password", "passwd", "pwd", "пароль"];
+const SECRETS: &[&str] = &["secret", "token", "apikey", "api_key", "api-key", "access_key"];
 
 /// One word: its text without the punctuation around it, the marks before and after it, whether
 /// it starts a line, whether it follows the word before with no blank, and where it comes from (0
@@ -56,6 +67,7 @@ struct Model {
     max_tokens: usize,
     max_image_tokens: usize,
     max_cost: u32,
+    max_skip: usize,
     lower: HashMap<u32, u32>,
     upper: HashMap<u32, u32>,
     punct: Vec<(u32, u32)>,
@@ -63,7 +75,7 @@ struct Model {
     emb: Vec<f32>,
     scans: Vec<Scan>,
     out_w: Vec<f32>,
-    out_b: f32,
+    out_b: Vec<f32>,
 }
 
 fn u32_at(at: usize) -> u32 {
@@ -78,10 +90,10 @@ fn sigmoid(x: f32) -> f32 {
 fn model() -> &'static Model {
     static MODEL: OnceLock<Model> = OnceLock::new();
     MODEL.get_or_init(|| {
-        assert!(&BIN[0..4] == b"CTTL" && u32_at(4) == 3, "chat-title: not a version 3 model");
-        let (d, layers, max_tokens, max_image_tokens, max_cost, n) = (u32_at(8) as usize, u32_at(12) as usize, u32_at(20) as usize, u32_at(24) as usize, u32_at(28), u32_at(32) as usize);
-        let counts = [u32_at(36), u32_at(40), u32_at(44), u32_at(48)].map(|c| c as usize);
-        let mut at = 52;
+        assert!(&BIN[0..4] == b"CTTL" && u32_at(4) == 4, "chat-title: not a version 4 model");
+        let (d, layers, max_tokens, max_image_tokens, max_cost, max_skip, n) = (u32_at(8) as usize, u32_at(12) as usize, u32_at(20) as usize, u32_at(24) as usize, u32_at(28), u32_at(32) as usize, u32_at(36) as usize);
+        let counts = [u32_at(40), u32_at(44), u32_at(48), u32_at(52)].map(|c| c as usize);
+        let mut at = 56;
         let mut pairs = |k: usize| {
             let v: Vec<(u32, u32)> = (0..k).map(|i| (u32_at(at + 8 * i), u32_at(at + 8 * i + 4))).collect();
             at += 8 * k;
@@ -110,8 +122,8 @@ fn model() -> &'static Model {
             })
             .collect();
         let out_w = it.next().unwrap();
-        let out_b = it.next().unwrap()[0];
-        Model { d, max_tokens, max_image_tokens, max_cost, lower, upper, punct, solo, emb, scans, out_w, out_b }
+        let out_b = it.next().unwrap();
+        Model { d, max_tokens, max_image_tokens, max_cost, max_skip, lower, upper, punct, solo, emb, scans, out_w, out_b }
     })
 }
 
@@ -131,6 +143,15 @@ impl Model {
         if c < 128 { STRIP.contains(char::from_u32(c).unwrap()) } else { STRIP.chars().any(|s| s as u32 == c) || within(&self.punct, c) }
     }
 
+    fn lowered(&self, s: &str) -> String {
+        s.chars().map(|c| self.lower.get(&(c as u32)).and_then(|&l| char::from_u32(l)).unwrap_or(c)).collect()
+    }
+
+    fn negates(&self, core: &str) -> bool {
+        let low = self.lowered(core);
+        NEGATIONS.split(' ').any(|n| n == low) || low.ends_with("n't") || low.ends_with("n’t")
+    }
+
     fn solo(&self, c: u32) -> bool {
         within(&self.solo, c)
     }
@@ -140,10 +161,14 @@ fn text(cs: &[char]) -> String {
     cs.iter().collect()
 }
 
-/// The words the model reads: the message's first 96 (source 0), then up to 64 from the text of
+/// The words the model reads, without the message's SQL: the message's first 96 (source 0), then up to 64 from the text of
 /// its images in turn (source 1, 2, ...), without the punctuation around them; a Han or kana
 /// character is a word of its own.
 pub fn words(message: &str, images: &[&str]) -> Vec<Word> {
+    read(&sql::split(message).0, images)
+}
+
+fn read(message: &str, images: &[&str]) -> Vec<Word> {
     let m = model();
     let mut out = tokens(m, message, m.max_tokens, 0);
     let mut room = m.max_image_tokens;
@@ -228,11 +253,38 @@ fn marker(core: &str) -> bool {
     core == "Image" || (core.len() > 1 && core.starts_with('#') && core[1..].bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Each word's thirteen rows of the feature table; position and sentences count afresh in each
-/// source. Every word also knows how much the message says: its words that are not attachment
-/// markers.
-fn features(m: &Model, ws: &[Word]) -> Vec<[u32; 13]> {
-    let says = OFF_SAYS + bucket(ws.iter().filter(|w| w.source == 0 && !marker(&w.core)).count(), &[1, 2, 3, 4, 6, 9]);
+/// How many words the message has that are not attachment markers.
+fn says(ws: &[Word]) -> usize {
+    ws.iter().filter(|w| w.source == 0 && !marker(&w.core)).count()
+}
+
+/// Whether the k-th word looks like a secret, which no title may hold: a URL with a user in it, a
+/// known kind of key, a long random string, or what follows `password:` or `token=`.
+fn secret(m: &Model, ws: &[Word], k: usize) -> bool {
+    let ends = |s: &str, names: &[&str]| names.iter().any(|n| s.ends_with(n));
+    let low = m.lowered(&ws[k].core);
+    let digits = low.bytes().filter(|b| b.is_ascii_digit()).count();
+    if low.split_once("://").is_some_and(|(_, rest)| rest.contains('@')) { return true; }
+    if low.chars().count() >= 16 && digits > 0 && KEYS.iter().any(|p| low.starts_with(p)) { return true; }
+    if low.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit())).any(|run| {
+        let found = run.bytes().filter(|b| b.is_ascii_digit()).count();
+        run.len() >= 20 && found >= 3 && found < run.len()
+    }) { return true; }
+    for mark in ['=', ':'] {
+        if let Some((name, value)) = low.split_once(mark) {
+            if !value.is_empty() && (ends(name, PASSWORDS) || ends(name, SECRETS)) { return true; }
+        }
+    }
+    if k == 0 || ws[k - 1].source != ws[k].source || !ws[k - 1].trail.starts_with([':', '=']) { return false; }
+    let before = m.lowered(&ws[k - 1].core);
+    ends(&before, PASSWORDS) || (digits > 0 && ends(&before, SECRETS))
+}
+
+/// Each word's fourteen rows of the feature table; position and sentences count afresh in each
+/// source. Every word also knows how much the message says, and how long the title may be.
+fn features(m: &Model, ws: &[Word], max_length: usize) -> Vec<[u32; 14]> {
+    let said = OFF_SAYS + bucket(says(ws), &[1, 2, 3, 4, 6, 9]);
+    let limit = OFF_LIMIT + bucket(max_length, &[16, 21, 26, 32, 40, ROOMY]);
     let (mut sent, mut pos, mut source) = (0, 0, 0);
     ws.iter()
         .map(|w| {
@@ -260,7 +312,8 @@ fn features(m: &Model, ws: &[Word]) -> Vec<[u32; 13]> {
                 OFF_SENT + sent.min(3),
                 OFF_GLUE + w.glued as u32,
                 OFF_SOURCE + (w.source > 0) as u32,
-                says,
+                said,
+                limit,
             ];
             if matches!(w.trail.chars().last().map(mark), Some(2 | 3 | 5 | 6)) { sent += 1; }
             pos += 1;
@@ -269,10 +322,11 @@ fn features(m: &Model, ws: &[Word]) -> Vec<[u32; 13]> {
         .collect()
 }
 
-fn run(m: &Model, ws: &[Word]) -> Vec<f32> {
+/// Two scores a word: for keeping it in the title, and for leaving it out from between two others.
+fn run(m: &Model, ws: &[Word], max_length: usize) -> [Vec<f32>; 2] {
     let (d, n) = (m.d, ws.len());
     let mut x = vec![0f32; n * d];
-    for (t, row) in features(m, ws).iter().enumerate() {
+    for (t, row) in features(m, ws, max_length).iter().enumerate() {
         for k in 0..d {
             x[t * d + k] = row.iter().map(|&r| m.emb[r as usize * d + k]).sum::<f32>().tanh();
         }
@@ -304,12 +358,13 @@ fn run(m: &Model, ws: &[Word]) -> Vec<f32> {
         }
         x = next;
     }
-    (0..n).map(|t| dot(&m.out_w, &x[t * d..t * d + d]) + m.out_b).collect()
+    [0, 1].map(|o| (0..n).map(|t| dot(&m.out_w[o * d..o * d + d], &x[t * d..t * d + d]) + m.out_b[o]).collect())
 }
 
 /// How likely the title keeps each of [`words`], as a logit.
 pub fn scores(message: &str, images: &[&str]) -> Vec<f32> {
-    run(model(), &words(message, images))
+    let [keep, _] = run(model(), &words(message, images), usize::MAX);
+    keep
 }
 
 /// A title for a chat from its first message, or `""` for a message with no words.
@@ -340,6 +395,9 @@ pub struct Options {
     /// The fewest characters the title should have; `None` is no minimum. When no title is that
     /// long (a short message, or a lower `max_length`), it is the longest one there is.
     pub min_length: Option<usize>,
+    /// The names of what else came with the message. The first that fits is the title of a message
+    /// with no words and no text in its images.
+    pub files: Vec<String>,
 }
 
 impl Options {
@@ -359,39 +417,101 @@ impl Options {
         self.min_length = Some(characters);
         self
     }
+
+    /// Sets [`Options::files`].
+    pub fn files<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+        self.files = names.into_iter().map(Into::into).collect();
+        self
+    }
+}
+
+/// The search for the best title: words of one source, in order, costing at most max_cost (2 a
+/// spaced word, 1 a solo character), none a secret, whose scores add up highest. Without a max
+/// length they are consecutive. With one, the title fits it and, below ROOMY, may leave out up to
+/// max_skip words from between its own, but never a glued one, one of a solo script or one that
+/// negates. One at least min_length long wins over any shorter, and a longer over a shorter below it.
+struct Search<'a> {
+    m: &'a Model,
+    ws: &'a [Word],
+    keep: &'a [f32],
+    skip: &'a [f32],
+    costs: Vec<u32>,
+    sizes: Vec<usize>,
+    bad: Vec<bool>,
+    stays: Vec<bool>,
+    max_length: usize,
+    min_length: usize,
+    path: Vec<usize>,
+    best: Option<(Vec<usize>, usize, f32)>,
+}
+
+impl Search<'_> {
+    fn go(&mut self, spent: u32, length: usize, mut total: f32, mut skipped: usize) {
+        let reach = length.min(self.min_length);
+        if self.best.as_ref().is_none_or(|b| reach > b.1 || (reach == b.1 && total > b.2)) { self.best = Some((self.path.clone(), reach, total)); }
+        let from = self.path[self.path.len() - 1];
+        for j in from + 1..self.ws.len() {
+            let w = &self.ws[j];
+            if self.bad[j] || w.source != self.ws[from].source { return; }
+            if j == from + 1 || !w.glued {
+                let size = length + self.sizes[j] + !w.glued as usize;
+                if spent + self.costs[j] <= self.m.max_cost && size <= self.max_length {
+                    self.path.push(j);
+                    self.go(spent + self.costs[j], size, total + self.keep[j], skipped);
+                    self.path.pop();
+                }
+            }
+            if self.max_length >= ROOMY || skipped == self.m.max_skip || self.stays[j] { return; }
+            total += self.skip[j];
+            skipped += 1;
+        }
+    }
 }
 
 /// [`title_with_images`] with [`Options`].
+///
+/// SQL is not read as words: a message that is only SQL is named after what the statement does.
+/// Words that look like secrets are never in a title, but do redact what you must not store.
 pub fn title_with_options(message: &str, images: &[&str], options: &Options) -> String {
     let m = model();
-    let ws = words(message, images);
-    if ws.is_empty() { return String::new(); }
-    let s = run(m, &ws);
+    let (prose, statement) = sql::split(message);
+    let ws = read(&prose, images);
+    let said = says(&ws);
+    if !statement.is_empty() && said < 2 {
+        let name = sql::name(&statement, options.max_length);
+        if !name.is_empty() { return name; }
+    }
     let max_length = options.max_length.unwrap_or(usize::MAX);
-    let sizes: Vec<usize> = ws.iter().map(|w| w.core.chars().count()).collect();
-    // The run of words costing at most max_cost (2 a spaced word, 1 a solo character) and no
-    // longer than max_length that scores highest, among those of at least min_length (or, when none
-    // is, among the longest).
-    let mut runs = Vec::new();
-    for a in 0..s.len() {
-        let (mut sum, mut spent, mut length) = (0f32, 0, 0usize);
-        for b in a..s.len() {
-            spent += if m.solo(ws[b].core.chars().next().unwrap() as u32) { 1 } else { 2 };
-            length = length.saturating_add(sizes[b] + (b > a && !ws[b].glued) as usize);
-            if spent > m.max_cost || length > max_length || ws[b].source != ws[a].source { break; }
-            sum += s[b];
-            runs.push((a, b + 1, sum, length));
-        }
+    if said == 0 && ws.iter().all(|w| w.source == 0) {
+        if let Some(name) = options.files.iter().find(|f| !f.is_empty() && f.chars().count() <= max_length) { return name.clone(); }
     }
-    let Some(longest) = runs.iter().map(|r| r.3).max() else { return String::new() };
-    let floor = options.min_length.unwrap_or(0).min(longest);
-    let best = runs.into_iter().filter(|r| r.3 >= floor).reduce(|top, r| if r.2 > top.2 { r } else { top }).unwrap();
+    let [keep, skip] = run(m, &ws, max_length);
+    let mut search = Search {
+        m,
+        ws: &ws,
+        keep: &keep,
+        skip: &skip,
+        costs: ws.iter().map(|w| if m.solo(w.core.chars().next().unwrap() as u32) { 1 } else { 2 }).collect(),
+        sizes: ws.iter().map(|w| w.core.chars().count()).collect(),
+        bad: (0..ws.len()).map(|k| secret(m, &ws, k)).collect(),
+        stays: ws.iter().map(|w| w.glued || m.solo(w.core.chars().next().unwrap() as u32) || m.negates(&w.core)).collect(),
+        max_length,
+        min_length: options.min_length.unwrap_or(0),
+        path: Vec::new(),
+        best: None,
+    };
+    for a in 0..ws.len() {
+        if search.bad[a] || search.sizes[a] > max_length { continue; }
+        search.path = vec![a];
+        search.go(search.costs[a], search.sizes[a], keep[a], 0);
+    }
+    let Some((best, ..)) = search.best else { return String::new() };
     let mut out = String::new();
-    for (k, w) in ws[best.0..best.1].iter().enumerate() {
-        if k > 0 && !w.glued { out.push(' '); }
-        out.push_str(&w.core);
+    for (i, &k) in best.iter().enumerate() {
+        if i > 0 && !ws[k].glued { out.push(' '); }
+        out.push_str(&ws[k].core);
     }
-    if !raised_first(m, &ws[best.0].core) { return out; }
+    if !raised_first(m, &ws[best[0]].core) { return out; }
     let first = out.chars().next().unwrap();
     let up = char::from_u32(m.upper[&(first as u32)]).unwrap();
     format!("{up}{}", &out[first.len_utf8()..])

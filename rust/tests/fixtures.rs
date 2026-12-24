@@ -31,3 +31,10 @@ fn matches_the_int8_model_in_pytorch() {
         }
     }
 }
+
+#[test]
+fn names_sql_and_files_and_hides_secrets() {
+    assert_eq!(chat_title::title("SELECT country, SUM(amount) FROM payments GROUP BY country"), "SUM(amount) FROM payments BY country");
+    assert_eq!(chat_title::title_with_options("", &[], &Options::new().files(["orders.csv"])), "orders.csv");
+    assert!(!chat_title::title("use postgres://admin:hunter2@db.example.com/orders to connect").contains("hunter2"));
+}
