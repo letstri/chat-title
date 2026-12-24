@@ -1,6 +1,6 @@
 """Synthetic first messages in other languages, in the voice of real ones (never the held-out
 test messages): synth_lang.py REAL.json TEST.json FROM TO OUT.jsonl. Rows are {"lang", "text"}."""
-import json, random, subprocess, sys
+import json, random, subprocess, sys, tempfile
 
 LANGS = ['English', 'Ukrainian', 'Russian', 'Polish', 'Czech', 'German', 'Dutch', 'French', 'Spanish',
          'Portuguese (Brazil)', 'Italian', 'Romanian', 'Hungarian', 'Swedish', 'Finnish', 'Greek', 'Turkish',
@@ -20,7 +20,7 @@ def gen(seed):
 {exs}
 
 Write 30 NEW first messages that a developer whose native language is {lang} would send to an AI coding agent, written in {lang} the way such developers really write (casual, technical terms, code spans, paths and library names often left in English). Match the length mix, tone and formatting of the examples ([Image #1] markers, typos, subagent briefs, one-word requests, long multi-sentence tasks), but about different concrete tasks. Reply with only a JSON array of strings.'''
-    r = subprocess.run(['claude', '-p', '--model', 'haiku', '--tools', '', '--setting-sources', ''], input=p, capture_output=True, text=True, timeout=300)
+    r = subprocess.run(['claude', '-p', '--model', 'haiku', '--tools', '', '--setting-sources', ''], input=p, capture_output=True, text=True, cwd=tempfile.gettempdir(), timeout=300)
     x = r.stdout
     return lang, json.loads(x[x.find('['):x.rfind(']') + 1])
 

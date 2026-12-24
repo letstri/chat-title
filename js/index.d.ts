@@ -8,6 +8,13 @@ export interface Options {
    * but a number, or a setting that does not exist, a TypeError.
    */
   maxLength?: number | null;
+  /**
+   * The fewest characters the title should have, counted the same way; none by default. The title is
+   * the best one at least that long. When there is none (a short message, or a lower `maxLength`,
+   * which always wins), it is the longest one there is, so a minimum alone never gives "". Refused
+   * like `maxLength` when it is not a length.
+   */
+  minLength?: number | null;
 }
 export interface Word { core: string; lead: string; trail: string; line: boolean; glued: boolean; source: number }
 /** The text read off a chat's images, one string an image; a lone string is one image. */

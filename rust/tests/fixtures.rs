@@ -21,10 +21,13 @@ fn matches_the_int8_model_in_pytorch() {
             assert_eq!(chat_title::title_with_options(text, &images, &none), plain, "{text}");
         }
         for setting in c["settings"].as_array().unwrap() {
-            let max_length = setting["max_length"].as_u64().unwrap() as usize;
-            let got = chat_title::title_with_options(text, &images, &Options::new().max_length(max_length));
-            assert_eq!(got, setting["title"].as_str().unwrap(), "{text} in {max_length}");
-            assert!(got.chars().count() <= max_length);
+            let length = |name: &str| setting[name].as_u64().map(|n| n as usize);
+            let mut options = Options::new();
+            options.max_length = length("max_length");
+            options.min_length = length("min_length");
+            let got = chat_title::title_with_options(text, &images, &options);
+            assert_eq!(got, setting["title"].as_str().unwrap(), "{text} with {options:?}");
+            assert!(got.chars().count() <= options.max_length.unwrap_or(usize::MAX));
         }
     }
 }

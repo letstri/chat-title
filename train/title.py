@@ -3,15 +3,19 @@
   python title.py DATA_DIR               train, then export
   python title.py --export CHECKPOINT    export a trained checkpoint again
 
-DATA_DIR holds teacher rows ({"text", "title"}, from label.py): real*.jsonl from corpus.py, of
-which a sixth is held out as the test set; synthl*.jsonl from synth.py and synth_like.py; and
-lang*.jsonl from synth_lang.py (with "lang"), of which a sixth of each language is held out;
-image_real*.jsonl (real messages with the OCR text of their screenshots, in "images"), of which
-a quarter is held out, and image_synth*.jsonl from synth_images.py.
+  python title.py --test MODEL DATA_DIR  score a title.bin on the same held-out rows
+
+DATA_DIR holds teacher rows ({"text", "title"}, from label.py): real*.jsonl from corpus.py;
+agents*.jsonl from synth_agents.py; synthl*.jsonl from synth.py and synth_like.py; lang*.jsonl
+from synth_lang.py; image_real*.jsonl from corpus_images.py and image_synth*.jsonl from
+synth_images.py. About a sixth of the real, agents and image rows is held out: by a hash of
+the text, or of the seed for the synthetic ones, so near copies stay on one side; "held" in a row
+decides for it, to test on messages newer than any the shipped model learned from.
+Training starts from the shipped model/title.bin, so what older data taught it is not lost.
 The export writes model/title.bin (SPEC.md), model/fixtures.json (what the int8 model titles a
 few messages, which every runtime's tests check), and the copies the runtimes ship.
 """
-import base64, collections, glob, json, os, random, struct, sys
+import base64, glob, json, os, random, struct, sys, zlib
 import torch, torch.nn as nn
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python", "chat_title"))
 from features import tokens, words, features, render, best_run, runs, build_tables, pack_tables, ROWS, FEATURES, MAX_TOKENS, MAX_IMAGE_TOKENS, MAX_COST
@@ -19,6 +23,8 @@ from features import tokens, words, features, render, best_run, runs, build_tabl
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 T = build_tables()
 D, LAYERS = 32, 2
+# How often training hides each feature of a word: its three hashes most, then the rest.
+DROP = torch.tensor([0.5, 0.2, 0.2] + [0.05] * (FEATURES - 3))
 torch.manual_seed(0); random.seed(0)
 
 
@@ -27,17 +33,27 @@ def fold(s):
 
 
 def align(ws, title):
-    """Which of the words `ws` the teacher's title copied, in order and from one source (the
-    message first, then each image), or None if it did not copy them."""
+    """Which of the words `ws` the teacher's title copied: the first run of them that spells it
+    (the message comes first, then each image), or None if no run a title may be does."""
     want = [fold(w[0]) for w in tokens(title, T)]
-    for source in sorted({w[5] for w in ws}):
-        keep, at, ok = [0] * len(ws), 0, bool(want)
-        for w in want:
-            while at < len(ws) and (ws[at][5] != source or fold(ws[at][0]) != w): at += 1
-            if at == len(ws): ok = False; break
-            keep[at] = 1; at += 1
-        if ok: return keep
+    n, have = len(want), [fold(w[0]) for w in ws]
+    for a in range(len(ws) - n + 1 if n else 0):
+        if have[a:a + n] == want and any(r[:2] == (a, a + n) for r in runs([0] * (a + n), ws, T)):
+            return [1 if a <= i < a + n else 0 for i in range(len(ws))]
     return None
+
+
+def run_loss(scores, rows):
+    """Cross-entropy of the teacher's run among every run a title may be, by the sum of its
+    words' scores: what best_run() decides by, so the ends of a title are learned too."""
+    sums = torch.cat([torch.zeros(len(rows), 1), scores.cumsum(1)], 1)
+    n = max(len(r[7]) for r in rows)
+    ends = torch.zeros(len(rows), n, 2, dtype=torch.long); off = torch.ones(len(rows), n, dtype=torch.bool); gold = torch.zeros(len(rows), dtype=torch.long)
+    for i, r in enumerate(rows):
+        ends[i, :len(r[7])] = torch.tensor(r[7]); off[i, :len(r[7])] = False
+        a = r[1].index(1); gold[i] = r[7].index((a, a + sum(r[1])))
+    total = sums.gather(1, ends[..., 1]) - sums.gather(1, ends[..., 0])
+    return nn.functional.cross_entropy(total.masked_fill(off, -1e9), gold)
 
 
 class Scan(nn.Module):
@@ -70,9 +86,11 @@ class Model(nn.Module):
         s.layers = nn.ModuleList([Scan() for _ in range(LAYERS)])
         s.out = nn.Linear(D, 1)
 
-    def forward(s, idx, mask):
-        x = torch.tanh(s.emb[idx].sum(2))
-        for l in s.layers: x = l(x, mask)
+    def forward(s, idx, mask, drop=None):
+        rows = s.emb[idx]
+        if drop is not None: rows = rows.masked_fill(drop.unsqueeze(-1), 0)
+        x = torch.tanh(rows.sum(2))
+        for l in s.layers: x = nn.functional.dropout(l(x, mask), 0.1, s.training)
         return s.out(x).squeeze(-1)
 
 
@@ -105,8 +123,16 @@ def evaluate(model, rows):
     return round(2 * pr * rc / max(pr + rc, 1e-9), 3), round(exact / max(len(rows), 1), 3)
 
 
+def row(d):
+    """(features, kept, text, title, words, row, images, runs), or None when the words cannot make the title."""
+    ws = words(d['text'], d.get('images', []), T)
+    k = align(ws, d['title'])
+    if k is None: return None
+    return features(ws, T), k, d['text'], d['title'], ws, d, d.get('images', []), [r[:2] for r in runs([0] * len(ws), ws, T)]
+
+
 def load(paths):
-    """(features, kept, text, title, words, lang, images) for every row whose title the words can make."""
+    """row() of every teacher row in the files, and how many the words cannot make."""
     rows, dropped = [], 0
     for p in paths:
         for line in open(p):
@@ -114,60 +140,100 @@ def load(paths):
             if not isinstance(d.get('title'), str) or not isinstance(d.get('text'), str): continue
             # Final prefixes later messages with its meter line; first messages never have one.
             if d['text'].startswith('[meter]'): d['text'] = d['text'].split('\n', 1)[-1]
-            ws = words(d['text'], d.get('images', []), T)
-            k = align(ws, d['title'])
-            if k is None: dropped += 1; continue
-            rows.append((features(ws, T), k, d['text'], d['title'], ws, d.get('lang', ''), d.get('images', [])))
+            r = row(d)
+            if r: rows.append(r)
+            else: dropped += 1
     return rows, dropped
+
+
+# What people type next to a screenshot that says it all, so the title comes from the image.
+VAGUE = ['fix this', 'fix', 'why?', 'what is this?', "what's wrong here?", 'help', '?', 'look', 'this is broken', 'any idea?', 'see screenshot', 'same again',
+         'що це?', 'що це таке', 'чому так?', 'пофікси', 'виправ це', 'глянь', 'поправ', 'не працює', 'знову', 'що тут не так?', 'що робити?',
+         'что это?', 'почини', 'co to jest?', 'napraw to', 'was ist das?', 'warum?', 'corrige ça', "c'est quoi ?", '¿qué es esto?', 'arregla esto', 'o que é isso?',
+         "cos'è questo?", 'bu ne?', 'düzelt', 'ما هذا؟', 'מה זה?', 'यह क्या है?', '这是什么？', '修一下', 'これは何？', '直して', '이게 뭐야?', '고쳐줘', 'cái gì đây?', 'ini apa?']
+
+
+def vague(rows):
+    """Rows titled from an image, once more with a message that says nothing."""
+    out = []
+    for r in rows:
+        if any(k and w[5] for k, w in zip(r[1], r[4])):
+            pick_ = random.Random(r[2] + r[3])
+            out.append(row({**r[5], 'text': pick_.choice(['[Image #1] ', '[Image #1] ', '']) + pick_.choice(VAGUE)}))
+    return [r for r in out if r]
+
+
+def held_out(r):
+    if 'held' in r[5]: return r[5]['held']
+    return zlib.crc32(str(r[5].get('seed', r[2])).encode()) % 6 == 0
+
+
+def test_sets(data):
+    """The rows of each kind, and the held-out ones to score: name -> rows."""
+    kinds = {}
+    for name in ['real', 'agents', 'synthl', 'lang', 'image_real', 'image_synth']:
+        kinds[name], dropped = load(sorted(glob.glob(f'{data}/{name}*.jsonl')))
+        print(f'{name} {len(kinds[name])} (+{dropped} not copied)')
+    tests = {'real': [r for r in kinds['real'] if held_out(r)], 'screenshots': [r for r in kinds['image_real'] if held_out(r)]}
+    shots = [r for r in kinds['image_synth'] if held_out(r)]
+    tests['synthetic screenshots'] = shots
+    tests['screenshots, vague message'] = vague(tests['screenshots'] + shots)
+    agents = [r for r in kinds['agents'] if held_out(r)]
+    for kind, name in [('db', 'databases'), ('agent', 'coding agents')]:
+        rows = [r for r in agents if r[5]['kind'] == kind]
+        tests[name] = [r for r in rows if r[5]['lang'] in ('English', 'Ukrainian')]
+        tests[name + ', other languages'] = [r for r in rows if r[5]['lang'] not in ('English', 'Ukrainian')]
+    return kinds, {k: v for k, v in tests.items() if v}
+
+
+def report(model, tests):
+    for name, rows in tests.items(): print(f'  {name:32} f1/exact {evaluate(model, rows)} of {len(rows)}')
 
 
 def main():
     data = sys.argv[1]
-    real, dr = load(sorted(glob.glob(f'{data}/real*.jsonl')))
-    synth, ds = load(sorted(glob.glob(f'{data}/synthl*.jsonl')))
-    langs, dl = load(sorted(glob.glob(f'{data}/lang*.jsonl')))
-    shots, dsh = load(sorted(glob.glob(f'{data}/image_real*.jsonl')))
-    fake_shots, dfs = load(sorted(glob.glob(f'{data}/image_synth*.jsonl')))
-    print(f'real {len(real)} (+{dr} not copied), synthetic {len(synth)} (+{ds}), other languages {len(langs)} (+{dl}), '
-          f'with images: real {len(shots)} (+{dsh}), synthetic {len(fake_shots)} (+{dfs})')
-    random.shuffle(real); random.shuffle(langs); random.shuffle(shots)
-    shot_test = shots[:len(shots) // 4]
-    by_lang = collections.defaultdict(list)
-    for r in langs: by_lang[r[5]].append(r)
-    test = real[:len(real) // 6]
-    lang_test = {l: rs[:len(rs) // 6] for l, rs in by_lang.items()}
-    train = real[len(real) // 6:] + synth + [r for l, rs in by_lang.items() for r in rs[len(rs) // 6:]] + shots[len(shots) // 4:] * 3 + fake_shots
-    model = Model(); opt = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=1e-4)
-    epochs = 8
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, 3e-3, total_steps=epochs * ((len(train) + 63) // 64))
+    kinds, tests = test_sets(data)
+    # Real rows are few and matter most, so they count three times.
+    train = [r for name, times in [('real', 3), ('agents', 1), ('image_real', 3)] for r in kinds[name] * times if not held_out(r)]
+    train += kinds['synthl'] + kinds['lang'] + [r for r in kinds['image_synth'] if not held_out(r)] * 2
+    train += vague([r for name in ['image_real', 'image_synth'] for r in kinds[name] if not held_out(r)])
+    model = Model(); read_model(model, f'{ROOT}/model/title.bin')
+    print('before:'); report(model, tests)
+    epochs, lr = 8, 3e-3
+    average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.998))
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-2)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=epochs * ((len(train) + 63) // 64))
     lossf = nn.BCEWithLogitsLoss(reduction='none', pos_weight=torch.tensor(3.0))
-    all_lang_test = [r for rs in lang_test.values() for r in rs]
     for ep in range(epochs):
         random.shuffle(train)
         for i in range(0, len(train), 64):
-            idx, y, m = batch([(r[0], r[1]) for r in train[i:i + 64]])
-            # Feature dropout so the model does not lean on the word hash alone.
-            drop = (torch.rand(idx.shape[:2]) < 0.2).unsqueeze(-1) & (torch.arange(FEATURES) == 0)
-            idx = torch.where(drop, torch.zeros_like(idx), idx)
-            loss = (lossf(model(idx, m), y) * m).sum() / m.sum()
-            opt.zero_grad(); loss.backward(); opt.step(); sched.step()
-        if ep % 5 == 4 or ep == epochs - 1:
-            print(f'epoch {ep + 1} loss {loss.item():.3f} real test {evaluate(model, test)} languages test {evaluate(model, all_lang_test)} images test {evaluate(model, shot_test)}')
+            rows = train[i:i + 64]
+            idx, y, m = batch([(r[0], r[1]) for r in rows])
+            # Feature dropout so the model does not lean on the hashes of words it has seen.
+            drop = torch.rand(idx.shape) < DROP
+            s = model(idx, m, drop)
+            loss = run_loss(s, rows) + 0.5 * (lossf(s, y) * m).sum() / m.sum()
+            opt.zero_grad(); loss.backward(); opt.step(); sched.step(); average.update_parameters(model)
+        print(f'epoch {ep + 1} loss {loss.item():.3f}', {k: evaluate(average.module, v)[0] for k, v in tests.items()}, flush=True)
+    model = average.module
     quantize(model)
-    print(f'int8: real test f1/exact {evaluate(model, test)}, languages {evaluate(model, all_lang_test)}, with images {evaluate(model, shot_test)}')
-    print(f'  with images, title from an image: {sum(any(k and w[5] for k, w in zip(r[1], r[4])) for r in shot_test)} of {len(shot_test)} (teacher)')
-    for l in sorted(lang_test): print(f'  {l:24} {evaluate(model, lang_test[l])} of {len(lang_test[l])}')
-    model.eval()
-    with torch.no_grad():
-        for r in test[:10] + [rs[0] for rs in lang_test.values() if rs][:30] + shot_test[:20]:
-            k = pick(model(*batch([(r[0], r[1])])[::2])[0].tolist(), r[4])
-            a = k.index(1); b = a + sum(k)
-            print(f'{render(r[4], a, b, T)!r:45} teacher {r[3]!r:40} <- {r[2][:60]!r}')
+    print('int8:'); report(model, tests)
     torch.save(model.state_dict(), f'{data}/title.pt')
     export(model)
 
 
 NAMES = ['emb'] + [f'layers.{l}.{n}' for l in range(LAYERS) for n in ['inf.weight', 'inf.bias', 'inb.weight', 'inb.bias', 'decf', 'decb', 'mix.weight', 'mix.bias']] + ['out.weight', 'out.bias']
+
+
+def read_model(model, path):
+    """Loads the weights of a title.bin of this shape into `model`."""
+    blob = open(path, 'rb').read()
+    at = 52 + 8 * sum(struct.unpack_from('<4I', blob, 36))
+    heads = [struct.unpack_from('<If', blob, at + 8 * i) for i in range(len(NAMES))]
+    at += 8 * len(NAMES); sd = model.state_dict()
+    for name, (n, sc) in zip(NAMES, heads):
+        sd[name].copy_(torch.frombuffer(bytearray(blob[at:at + n]), dtype=torch.int8).float().view_as(sd[name]) * sc)
+        at += n
 
 
 def scale(t):
@@ -226,7 +292,7 @@ def export(model):
             ws = words(text, images, T)
             sc = model(*batch([(features(ws, T), [0] * len(ws))])[::2])[0].tolist() if ws else []
             cases.append({'text': text, 'images': images, 'title': render(ws, *best_run(sc, ws, T), T) if ws else '', 'scores': [round(x, 4) for x in sc],
-                          'settings': [{'max_length': n, 'title': limited(ws, sc, n)} for n in LIMITS if margin(sc, ws, n) >= 0.05]})
+                          'settings': [{**s, 'title': limited(ws, sc, s)} for s in LIMITS if margin(sc, ws, s) >= 0.05]})
             if ws and margin(sc, ws) < 0.05: print('warning: a near tie in', repr(text))
     json.dump(cases, open(f'{ROOT}/model/fixtures.json', 'w'), ensure_ascii=False, indent=1)
     with open(f'{ROOT}/title_tests.blood', 'w') as f:
@@ -237,11 +303,12 @@ def export(model):
             if not c['scores']: continue
             f.write(f'    near(scores(words({json.dumps(c["text"], ensure_ascii=False)}, {blood_list(c["images"])})), [{", ".join(repr(float(x)) for x in c["scores"])}])\n')
         # A test for each setting, so none runs longer than the test timeout.
-        for n in LIMITS:
-            f.write(f'}}\n\ntest "the title model keeps to a max length of {n}" {{\n')
+        for s in LIMITS:
+            f.write(f'}}\n\ntest "the title model keeps to {" and ".join(f"{k} {n}" for k, n in s.items())}" {{\n')
+            options = ', '.join(f'{k}: .Some({n})' for k, n in s.items())
             for c in cases:
-                for want in [s['title'] for s in c['settings'] if s['max_length'] == n]:
-                    f.write(f'    assert with_options({json.dumps(c["text"], ensure_ascii=False)}, {blood_list(c["images"])}, Options {{ max_length: .Some({n}) }}) == {json.dumps(want, ensure_ascii=False)}\n')
+                for want in [x['title'] for x in c['settings'] if {k: n for k, n in x.items() if k != 'title'} == s]:
+                    f.write(f'    assert with_options({json.dumps(c["text"], ensure_ascii=False)}, {blood_list(c["images"])}, Options {{ {options} }}) == {json.dumps(want, ensure_ascii=False)}\n')
         f.write('}\n\ntest "the title model has no max length unless told" {\n')
         for k, c in enumerate(cases):
             none = ('Options {}', 'Options { max_length: .None }', 'Options { max_length: .Some(18446744073709551615) }')[k % 3]
@@ -249,14 +316,14 @@ def export(model):
         f.write('}\n\npriv fn near(got: Vec<f32>, want: [f32]) {\n    assert got.len() == want.len()\n    for i in 0..got.len() { assert std.f32.abs(got[i] - want[i]) < 0.002 }\n}\n')
 
 
-# The max lengths (the max_length setting) the fixtures also give each message's title for, but
-# for those where the best run is a near tie, which float differences could flip.
-LIMITS = [0, 1, 3, 6, 12, 24]
+# The settings the fixtures also give each message's title under, but for those where the best run
+# is a near tie, which float differences could flip.
+LIMITS = [{'max_length': n} for n in [0, 1, 3, 6, 12, 24]] + [{'min_length': n} for n in [12, 24, 100]] + [{'max_length': 30, 'min_length': 20}, {'max_length': 12, 'min_length': 24}]
 
 
-def limited(ws, sc, n):
-    """The title of at most `n` characters, or '' when no word is that short."""
-    run = best_run(sc, ws, T, n) if ws else None
+def limited(ws, sc, settings):
+    """The title under `settings`, or '' when no word is as short as max_length."""
+    run = best_run(sc, ws, T, **settings) if ws else None
     return render(ws, *run, T) if run else ''
 
 
@@ -264,10 +331,10 @@ def blood_list(xs):
     return '[' + ', '.join(json.dumps(x, ensure_ascii=False) for x in xs) + ']'
 
 
-def margin(s, words, max_length=None):
-    """How far the best run's score is above the next best, so float differences cannot flip it;
-    with max_length, among the runs that short."""
-    sums = sorted((total for _, _, total in runs(s, words, T, max_length)), reverse=True)
+def margin(s, words, settings={}):
+    """How far the best run's score is above the next best, so float differences cannot flip it,
+    among the runs the settings allow."""
+    sums = sorted((total for _, _, total in runs(s, words, T, **settings)), reverse=True)
     return sums[0] - sums[1] if len(sums) > 1 else 1.0
 
 
@@ -312,5 +379,7 @@ PARITY = [
 if __name__ == '__main__':
     if len(sys.argv) > 2 and sys.argv[1] == '--export':
         m = Model(); m.load_state_dict(torch.load(sys.argv[2])); m.eval(); export(m)
+    elif len(sys.argv) > 3 and sys.argv[1] == '--test':
+        m = Model(); read_model(m, sys.argv[2]); report(m, test_sets(sys.argv[3])[1])
     else:
         main()

@@ -12,12 +12,13 @@ class Parity(unittest.TestCase):
             for s, want in zip(scores(c["text"], c["images"]), c["scores"]):
                 self.assertAlmostEqual(s, want, delta=2e-3)
 
-    def test_keeps_to_a_max_length(self):
+    def test_keeps_to_a_max_and_a_min_length(self):
         for c in CASES:
             for s in c["settings"]:
-                got = title(c["text"], c["images"], max_length=s["max_length"])
-                self.assertEqual(got, s["title"], (c["text"], s["max_length"]))
-                self.assertLessEqual(len(got), s["max_length"])
+                lengths = {k: v for k, v in s.items() if k != "title"}
+                got = title(c["text"], c["images"], **lengths)
+                self.assertEqual(got, s["title"], (c["text"], lengths))
+                self.assertLessEqual(len(got), s.get("max_length", float("inf")))
             for none in (None, 1000, float("inf")):
                 self.assertEqual(title(c["text"], c["images"], max_length=none), c["title"])
 
@@ -28,7 +29,14 @@ class Parity(unittest.TestCase):
         self.assertEqual(title("fix the build", max_length=6.9), "Build")
         self.assertEqual(title("fix the build", max_length=fractions.Fraction(13, 2)), "Build")
 
-    def test_refuses_a_max_length_that_is_not_one(self):
+    def test_a_min_length_no_title_reaches_gives_the_longest_one(self):
+        self.assertEqual(title("fix the build", min_length=100), "Fix the build")
+        self.assertEqual(title("fix the build", min_length=100, max_length=9), "The build")
+        self.assertEqual(title("  ...  ", min_length=5), "")
+
+    def test_refuses_a_length_that_is_not_one(self):
+        with self.assertRaises(ValueError): title("fix the build", min_length=-1)
+        with self.assertRaises(TypeError): title("fix the build", min_length="5")
         for bad in (float("nan"), -1, float("-inf")):
             with self.assertRaises(ValueError): title("fix the build", max_length=bad)
         for bad in ("24", True, [24]):

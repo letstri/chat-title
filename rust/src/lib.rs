@@ -337,6 +337,9 @@ pub struct Options {
     /// no limit. The title is the best one that fits, never a cut word, or `""` when no word of
     /// the chat is that short.
     pub max_length: Option<usize>,
+    /// The fewest characters the title should have; `None` is no minimum. When no title is that
+    /// long (a short message, or a lower `max_length`), it is the longest one there is.
+    pub min_length: Option<usize>,
 }
 
 impl Options {
@@ -350,6 +353,12 @@ impl Options {
         self.max_length = Some(characters);
         self
     }
+
+    /// Sets [`Options::min_length`].
+    pub fn min_length(mut self, characters: usize) -> Self {
+        self.min_length = Some(characters);
+        self
+    }
 }
 
 /// [`title_with_images`] with [`Options`].
@@ -361,8 +370,9 @@ pub fn title_with_options(message: &str, images: &[&str], options: &Options) -> 
     let max_length = options.max_length.unwrap_or(usize::MAX);
     let sizes: Vec<usize> = ws.iter().map(|w| w.core.chars().count()).collect();
     // The run of words costing at most max_cost (2 a spaced word, 1 a solo character) and no
-    // longer than max_length that scores highest.
-    let (mut best, mut top) = (None, 0f32);
+    // longer than max_length that scores highest, among those of at least min_length (or, when none
+    // is, among the longest).
+    let mut runs = Vec::new();
     for a in 0..s.len() {
         let (mut sum, mut spent, mut length) = (0f32, 0, 0usize);
         for b in a..s.len() {
@@ -370,10 +380,12 @@ pub fn title_with_options(message: &str, images: &[&str], options: &Options) -> 
             length = length.saturating_add(sizes[b] + (b > a && !ws[b].glued) as usize);
             if spent > m.max_cost || length > max_length || ws[b].source != ws[a].source { break; }
             sum += s[b];
-            if best.is_none() || sum > top { top = sum; best = Some((a, b + 1)); }
+            runs.push((a, b + 1, sum, length));
         }
     }
-    let Some(best) = best else { return String::new() };
+    let Some(longest) = runs.iter().map(|r| r.3).max() else { return String::new() };
+    let floor = options.min_length.unwrap_or(0).min(longest);
+    let best = runs.into_iter().filter(|r| r.3 >= floor).reduce(|top, r| if r.2 > top.2 { r } else { top }).unwrap();
     let mut out = String::new();
     for (k, w) in ws[best.0..best.1].iter().enumerate() {
         if k > 0 && !w.glued { out.push(' '); }

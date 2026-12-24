@@ -13,7 +13,7 @@ priv const LAYERS: u64 = 2
 priv const MAX_TOKENS: u64 = 96
 priv const MAX_IMAGE_TOKENS: u64 = 64
 /// The most a title costs: a spaced word costs 2, a solo character (Han, kana) 1.
-priv const MAX_COST: u64 = 12
+priv const MAX_COST: u64 = 16
 priv const FEATURES: u64 = 13
 
 priv const WORD: u64 = 4096
@@ -395,6 +395,9 @@ pub struct Options {
     /// no limit. The title is the best one that fits, never a cut word, or "" when no word of the
     /// chat is that short.
     max_length: Option<u64> = .None,
+    /// The fewest characters the title should have; `.None` is no minimum. When no title is that
+    /// long (a short message, or a lower `max_length`), it is the longest one there is.
+    min_length: Option<u64> = .None,
 }
 
 priv fn char_count(s: str) -> u64 {
@@ -404,8 +407,11 @@ priv fn char_count(s: str) -> u64 {
 }
 
 /// The run of words from one source costing at most MAX_COST and no longer than `max_length`
-/// whose scores add up highest, as (first, end); `.None` when not even one word is that short.
-priv fn best_run(s: Vec<f32>, ws: Vec<Word>, max_length: Option<u64>) -> Option<(u64, u64)> {
+/// whose scores add up highest, as (first, end), among those of at least `min_length` or, when
+/// none is, among the longest; `.None` when not even one word is as short as `max_length`.
+priv fn best_run(s: Vec<f32>, ws: Vec<Word>, options: Options) -> Option<(u64, u64)> {
+    let least = options.min_length ?? 0
+    let longest: u64 = 0
     let best: Option<(u64, u64)> = .None
     let top: f32 = 0.0
     for a in 0..s.len() {
@@ -416,9 +422,12 @@ priv fn best_run(s: Vec<f32>, ws: Vec<Word>, max_length: Option<u64>) -> Option<
             spent += if is_solo(first_char(ws[b].core)) { 1 } else { 2 }
             length += char_count(ws[b].core) + (if b > a && !ws[b].glued { 1 } else { 0 })
             if spent > MAX_COST || ws[b].source != ws[a].source { break }
-            if max_length is .Some(most) && length > most { break }
+            if options.max_length is .Some(most) && length > most { break }
             sum += s[b]
-            if best.is_none() || sum > top {
+            // Below the minimum, a longer run beats any shorter one.
+            let reach = if length < least { length } else { least }
+            if best.is_none() || reach > longest || (reach == longest && sum > top) {
+                longest = reach
                 top = sum
                 best = .Some((a, b + 1))
             }
@@ -438,7 +447,7 @@ pub fn with_images(text: str, images: Vec<str>) -> str { with_options(text, imag
 pub fn with_options(text: str, images: Vec<str>, options: Options) -> str {
     let ws = words(text, images)
     if ws.is_empty() { return "" }
-    let (a, z) = best_run(scores(ws), ws, options.max_length) ?? return ""
+    let (a, z) = best_run(scores(ws), ws, options) ?? return ""
     let s = ""
     for k in a..z {
         if k > a && !ws[k].glued { s.push(" ") }

@@ -11,7 +11,7 @@ MAX_TOKENS = 96
 MAX_IMAGE_TOKENS = 64
 # A title is the best run of words costing at most MAX_COST: a word written with spaces costs 2,
 # a character of a script written without them (a Han character, a kana) costs 1.
-MAX_COST = 12
+MAX_COST = 16
 
 STRIP = set(ord(c) for c in '.,:;!?()[]{}"\'«»“”‘’*`<>')
 BLANKS = {9, 10, 13, 32, 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000} | set(range(0x2000, 0x200B))
@@ -226,10 +226,12 @@ def cost(word, t):
     return 1 if t.is_solo(ord(word[0][0])) else 2
 
 
-def runs(scores, words, t, max_length=None):
+def runs(scores, words, t, max_length=None, min_length=None):
     """Every run of words a title may be, as (start, end, sum of scores), in scan order: words of
     one source costing at most MAX_COST and, with max_length, whose title has at most that many
-    characters (the spaces between its words too)."""
+    characters (the spaces between its words too). With min_length, only those with at least that
+    many, or only the longest ones when none has."""
+    out = []
     for a in range(len(scores)):
         total, spent, length = 0.0, 0, 0
         for b in range(a, len(scores)):
@@ -238,15 +240,17 @@ def runs(scores, words, t, max_length=None):
             if spent > MAX_COST or words[b][5] != words[a][5]: break
             if max_length is not None and length > max_length: break
             total += scores[b]
-            yield a, b + 1, total
+            out.append((a, b + 1, total, length))
+    floor = min(min_length or 0, max((r[3] for r in out), default=0))
+    return [r[:3] for r in out if r[3] >= floor]
 
 
-def best_run(scores, words, t, max_length=None):
+def best_run(scores, words, t, max_length=None, min_length=None):
     """(start, end) of the run of runs() whose scores add up highest: the first one to begin with,
     replaced only by a strictly higher sum. None when there is no run, which only happens when
     not even one word is as short as max_length."""
     best, top = None, 0.0
-    for a, b, total in runs(scores, words, t, max_length):
+    for a, b, total in runs(scores, words, t, max_length, min_length):
         if best is None or total > top: top, best = total, (a, b)
     return best
 

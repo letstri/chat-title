@@ -14,14 +14,14 @@ test("matches the int8 model in PyTorch", () => {
   }
 });
 
-test("keeps to a max length", () => {
+test("keeps to a max and a min length", () => {
   for (const c of cases) {
-    for (const { max_length: maxLength, title: want } of c.settings) {
-      const got = title(c.text, c.images, { maxLength });
-      assert.equal(got, want, `${c.text} in ${maxLength}`);
-      assert.ok(Array.from(got).length <= maxLength);
+    for (const { max_length: maxLength, min_length: minLength, title: want } of c.settings) {
+      const got = title(c.text, c.images, { maxLength, minLength });
+      assert.equal(got, want, `${c.text} in ${minLength}..${maxLength}`);
+      assert.ok(Array.from(got).length <= (maxLength ?? Infinity));
     }
-    for (const none of [undefined, null, {}, { maxLength: undefined }, { maxLength: null }, { maxLength: Infinity }, { maxLength: 1000 }]) {
+    for (const none of [undefined, null, {}, { maxLength: undefined }, { maxLength: null }, { maxLength: Infinity }, { maxLength: 1000 }, { minLength: null }, { minLength: 0 }]) {
       assert.equal(title(c.text, c.images, none), c.title);
     }
     if (!c.images.length) assert.equal(title(c.text, { maxLength: 12 }), title(c.text, [], { maxLength: 12 }));
@@ -35,7 +35,16 @@ test("takes a lone image or none with settings", () => {
   assert.equal(title("fix the build", undefined, { maxLength: 6.9 }), "Build");
 });
 
-test("refuses a max length that is not one", () => {
+test("a min length no title reaches gives the longest one", () => {
+  assert.equal(title("fix the build", { minLength: 100 }), "Fix the build");
+  assert.equal(title("fix the build", { minLength: Infinity }), "Fix the build");
+  assert.equal(title("fix the build", { minLength: 100, maxLength: 9 }), "The build");
+  assert.equal(title("  ...  ", { minLength: 5 }), "");
+});
+
+test("refuses a length that is not one", () => {
+  assert.throws(() => title("fix the build", { minLength: -1 }), /minLength must be 0 or more/);
+  assert.throws(() => title("fix the build", { minLength: "5" }), TypeError);
   for (const maxLength of [NaN, -1, -Infinity]) assert.throws(() => title("fix the build", [], { maxLength }), RangeError);
   for (const maxLength of ["24", true, [24], {}, 24n]) assert.throws(() => title("fix the build", [], { maxLength }), TypeError);
   assert.throws(() => title("fix the build", [], 24), TypeError);

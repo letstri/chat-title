@@ -80,22 +80,27 @@ def scores(text, images=()):
     return [_dot(out_w, xt) + out_b for xt in x]
 
 
-def title(text, images=(), *, max_length=None):
+def title(text, images=(), *, max_length=None, min_length=None):
     """A title for a chat from its first message and the text read off its images (by OCR, one
     string an image), or "" when there are no words.
 
     max_length is the most characters (Unicode code points) the title may have, spaces included;
     None is no limit. The title is then the best one that fits, never a cut word, or "" when no
-    word of the chat is that short. A fraction acts as the whole number below it. A negative number or NaN raises ValueError, and anything but
-    a number TypeError."""
-    if max_length is not None:
-        if isinstance(max_length, bool) or not isinstance(max_length, numbers.Real):
-            raise TypeError("chat-title: max_length must be a number")
-        if not max_length >= 0:
-            raise ValueError("chat-title: max_length must be 0 or more")
+    word of the chat is that short.
+
+    min_length is the fewest characters the title should have. When no title is that long (a short
+    message, or a lower max_length), it is the longest one there is.
+
+    A negative number or NaN raises ValueError, and anything but a number TypeError."""
+    for name, n in (("max_length", max_length), ("min_length", min_length)):
+        if n is None: continue
+        if isinstance(n, bool) or not isinstance(n, numbers.Real):
+            raise TypeError(f"chat-title: {name} must be a number")
+        if not n >= 0:
+            raise ValueError(f"chat-title: {name} must be 0 or more")
     tables = _load()[5]
     ws = words(text, images)
     if not ws:
         return ""
-    run = best_run(scores(text, images), ws, tables, max_length)
+    run = best_run(scores(text, images), ws, tables, max_length, min_length)
     return render(ws, *run, tables) if run else ""

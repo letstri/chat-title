@@ -1,7 +1,7 @@
 """Synthetic first messages that come with screenshots: synth_images.py REAL_IMAGES.json FROM TO OUT.jsonl.
 Rows are {"lang", "text", "images"}, where each image is the text OCR would read off it.
 REAL_IMAGES.json holds real {"text", "images"} rows (with OCR text) to copy the voice of."""
-import json, random, subprocess, sys
+import json, random, subprocess, sys, tempfile
 
 LANGS = ['English', 'Ukrainian', 'Russian', 'Polish', 'German', 'French', 'Spanish', 'Portuguese (Brazil)', 'Italian',
          'Turkish', 'Arabic', 'Hebrew', 'Persian', 'Hindi', 'Chinese (Simplified)', 'Japanese', 'Korean', 'Vietnamese',
@@ -23,7 +23,7 @@ def gen(seed):
 {exs}
 
 Write 25 NEW examples. The developer writes in {lang}; the screenshots show {kinds} (UI text in {lang} or English, code and errors usually in English). Vary the message: often only "[Image #1]" or a few words ("fix this", "що це?", "why"), sometimes a full request that names what is in the screenshot. The OCR text should be realistic: 3 to 40 lines, including irrelevant chrome (tabs, menus, timestamps, buttons). Reply with only a JSON array of objects {{"text": "...", "images": ["...", ...]}}.'''
-    r = subprocess.run(['claude', '-p', '--model', 'haiku', '--tools', '', '--setting-sources', ''], input=p, capture_output=True, text=True, timeout=400)
+    r = subprocess.run(['claude', '-p', '--model', 'haiku', '--tools', '', '--setting-sources', ''], input=p, capture_output=True, text=True, cwd=tempfile.gettempdir(), timeout=400)
     x = r.stdout
     return lang, json.loads(x[x.find('['):x.rfind(']') + 1])
 
